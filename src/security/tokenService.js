@@ -1,12 +1,16 @@
 import crypto from 'crypto'
 import { config } from '../config/env.js'
 
-// In-memory set để ngăn chặn replay token (single-use within TTL window)
+// In-memory set fallback khi gọi verifyConfirmationToken không truyền db
 const consumedTokens = new Set()
 
 export function hashPayload(payload) {
   const normalized = JSON.stringify(payload, Object.keys(payload || {}).sort())
   return crypto.createHash('sha256').update(normalized).digest('hex')
+}
+
+export function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex')
 }
 
 export function generateConfirmationToken({
@@ -34,6 +38,7 @@ export function generateConfirmationToken({
     phs: payloadSha256,
     iat: issuedAt,
     exp: expiresAt,
+    nonce: crypto.randomBytes(4).toString('hex'),
   }
 
   const encodedData = Buffer.from(JSON.stringify(tokenData)).toString('base64url')
@@ -46,11 +51,13 @@ export function generateConfirmationToken({
 }
 
 export function verifyConfirmationToken({
+  db = null,
   token,
   expectedAction = null,
   currentPayload = null,
   secret = config.CONFIRMATION_SECRET,
   consume = true,
+  idempotencyKey = null,
 }) {
   if (!token || typeof token !== 'string' || !token.includes('.')) {
     return { valid: false, code: 'INVALID_FORMAT', error: 'Token xác nhận không đúng định dạng' }
@@ -89,7 +96,23 @@ export function verifyConfirmationToken({
     return { valid: false, code: 'EXPIRED', error: 'Token xác nhận đã hết hạn (quá 5 phút)' }
   }
 
-  // 4. Kiểm tra replay / single-use
+  const tokenHash = hashToken(token)
+
+  // 4. Kiểm tra replay / single-use bền vững trong SQLite (Master Plan §2 P0) + bộ nhớ
+  if (db) {
+    try {
+      const existing = db.prepare(`SELECT * FROM consumed_tokens WHERE token_hash = ?`).get(tokenHash)
+      if (existing) {
+        return {
+          valid: false,
+          code: 'ALREADY_CONSUMED',
+          error: 'Token này đã được sử dụng trước đó',
+          existingRecord: existing,
+        }
+      }
+    } catch {}
+  }
+
   if (consumedTokens.has(token)) {
     return { valid: false, code: 'ALREADY_CONSUMED', error: 'Token này đã được sử dụng trước đó' }
   }
@@ -115,16 +138,32 @@ export function verifyConfirmationToken({
     }
   }
 
-  // 7. Đánh dấu đã dùng nếu consume = true
+  // 7. Đánh dấu đã dùng nếu consume = true (cả bền vững trong DB và trên RAM)
   if (consume) {
     consumedTokens.add(token)
-    // Tự động dọn dẹp token sau khi hết hạn mà không giữ event loop
     const timer = setTimeout(() => consumedTokens.delete(token), Math.max(1, (tokenData.exp - nowSec + 10)) * 1000)
     if (timer && timer.unref) timer.unref()
+
+    if (db) {
+      try {
+        const nowIso = new Date().toISOString()
+        const expIso = new Date((tokenData.exp || (nowSec + 300)) * 1000).toISOString()
+        db.prepare(`
+          INSERT INTO consumed_tokens (
+            token_hash, action_type, target_id, idempotency_key, consumed_at, expires_at
+          ) VALUES (?, ?, ?, ?, ?, ?)
+        `).run(tokenHash, tokenData.act || 'unknown', tokenData.tgt || null, idempotencyKey || null, nowIso, expIso)
+      } catch (err) {
+        if (err.message && err.message.includes('UNIQUE constraint failed')) {
+          return { valid: false, code: 'ALREADY_CONSUMED', error: 'Token này đã được sử dụng trước đó' }
+        }
+      }
+    }
   }
 
   return {
     valid: true,
     tokenData,
+    tokenHash,
   }
 }

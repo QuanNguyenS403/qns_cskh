@@ -8,24 +8,76 @@ export class InstagramAdapter {
     this.graphApiUrl = 'https://graph.facebook.com/v21.0/me/messages'
   }
 
+  /**
+   * Phân tích tin nhắn Instagram Direct (Hỗ trợ cả tin nhắn chữ VÀ tin chỉ có ảnh/attachment - Master Plan §2 P0, §4)
+   */
   parseInboundEvent(messagingItem) {
     const senderId = messagingItem.sender?.id
     const recipientId = messagingItem.recipient?.id
-    const timestamp = messagingItem.timestamp
+    const timestamp = messagingItem.timestamp || Date.now()
     const message = messagingItem.message
 
     if (!message || message.is_echo) {
       return null
     }
 
+    if (config.INSTAGRAM_ACCOUNT_ID && String(senderId) === String(config.INSTAGRAM_ACCOUNT_ID)) {
+      return null
+    }
+
+    const attachments = Array.isArray(message.attachments) ? message.attachments : []
+    const rawText = (message.text || '').trim()
+    const hasImageAttachment = attachments.some((a) => a.type === 'image' || a.payload?.url)
+    const normalizedText = rawText || (attachments.length > 0 ? '[KHÁCH GỬI ẢNH ĐÍNH KÈM]' : '')
+
+    if (!normalizedText) {
+      return null
+    }
+
     return {
       channel: 'instagram',
+      surfaceType: 'instagram_dm',
+      isPublicSurface: false,
       channelSenderId: senderId,
       channelRecipientId: recipientId,
-      messageId: message.mid,
-      text: message.text || '',
-      attachments: message.attachments || [],
+      messageId: message.mid || `ig_mid_${timestamp}`,
+      text: normalizedText,
+      rawText,
+      hasImageAttachment,
+      attachments,
       occurredAt: new Date(timestamp).toISOString(),
+    }
+  }
+
+  /**
+   * Phân tích bình luận trên bài viết / Reel Instagram (Master Plan §2 P0, §4)
+   */
+  parseCommentEvent(changeValue) {
+    if (!changeValue || (!changeValue.id && !changeValue.comment_id)) {
+      return null
+    }
+
+    const senderId = changeValue.from?.id
+    if (config.INSTAGRAM_ACCOUNT_ID && String(senderId) === String(config.INSTAGRAM_ACCOUNT_ID)) {
+      return null
+    }
+
+    const commentId = String(changeValue.id || changeValue.comment_id)
+    const mediaId = changeValue.media?.id ? String(changeValue.media.id) : null
+    const text = (changeValue.text || '').trim()
+    if (!text) return null
+
+    return {
+      channel: 'instagram',
+      surfaceType: 'instagram_comment',
+      isPublicSurface: true,
+      channelSenderId: String(senderId || commentId),
+      senderUsername: changeValue.from?.username || null,
+      commentId,
+      postId: mediaId,
+      messageId: commentId,
+      text,
+      occurredAt: new Date().toISOString(),
     }
   }
 
@@ -41,7 +93,7 @@ export class InstagramAdapter {
       customerId: recipientId,
       channel: 'instagram',
       messageType,
-      metaMessageTag: null, // Instagram không hỗ trợ Message Tags ngoài 24h cho bot
+      metaMessageTag: null,
       lastCustomerInteractionAt,
     })
 
@@ -62,14 +114,13 @@ export class InstagramAdapter {
 
     if (!this.token) {
       if (config.NODE_ENV === 'production') {
-        console.error(`🚨 [INSTAGRAM ERROR] INSTAGRAM_ACCESS_TOKEN chưa cấu hình trong môi trường Production. Không thể gửi tin nhắn.`)
+        console.error('🚨 [INSTAGRAM ERROR] INSTAGRAM_ACCESS_TOKEN chưa cấu hình trong môi trường Production. Không thể gửi tin nhắn.')
         return {
           sent: false,
           error: 'INSTAGRAM_ACCESS_TOKEN not configured in production',
           errorCode: 'TOKEN_MISSING',
         }
       }
-      console.warn(`⚠️ [INSTAGRAM MOCK] INSTAGRAM_ACCESS_TOKEN chưa cấu hình. Trả kết quả giả lập an toàn.`)
       return {
         sent: true,
         mock: true,
@@ -90,7 +141,7 @@ export class InstagramAdapter {
       const data = await response.json()
 
       if (!response.ok) {
-        console.error(`🚨 [INSTAGRAM API ERROR]:`, data)
+        console.error('🚨 [INSTAGRAM API ERROR]:', data)
         return {
           sent: false,
           error: data.error?.message || 'Instagram API error',
@@ -114,8 +165,8 @@ export class InstagramAdapter {
         providerMessageId: data.message_id,
       }
     } catch (err) {
-      console.error(`🚨 [INSTAGRAM NETWORK ERROR]:`, err.message)
-      return { sent: false, error: err.message }
+      console.error('🚨 [INSTAGRAM NETWORK ERROR]:', err.message)
+      return { sent: false, networkAmbiguous: true, error: err.message }
     }
   }
 }

@@ -206,4 +206,11 @@ test('Phase R1 - Inbox Queue & Durable Conversation Storage Integration', async 
     assert.strictEqual(res.suppressed, undefined)
     assert.ok(res.customer_message)
   })
+
+  db.close()
+  try {
+    fs.unlinkSync(testDbPath)
+    if (fs.existsSync(`${testDbPath}-wal`)) fs.unlinkSync(`${testDbPath}-wal`)
+    if (fs.existsSync(`${testDbPath}-shm`)) fs.unlinkSync(`${testDbPath}-shm`)
+  } catch {}
 })

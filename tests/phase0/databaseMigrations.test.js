@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'fs'
 import path from 'path'
 import { DatabaseSync } from 'node:sqlite'
-import { runMigrations, rollbackMigration, MIGRATIONS } from '../../src/db/migrations.js'
+import { runMigrations, rollbackMigration } from '../../src/db/migrations.js'
 
 test('Phase 0 - Database Migrations: Reversible Up and Down', (t) => {
   const testDbPath = path.resolve('data/test_migration.db')
@@ -17,12 +17,15 @@ test('Phase 0 - Database Migrations: Reversible Up and Down', (t) => {
   // 1. Chạy Migration Up
   runMigrations(db)
 
-  // Kiểm tra 18 bảng cốt lõi đã tồn tại
+  // Kiểm tra đầy đủ các bảng cốt lõi + bảng Master Plan v4 đã tồn tại
   const expectedTables = [
     'orders', 'payments', 'shipments', 'cases', 'promises',
     'consents', 'preferences', 'memory_facts', 'events', 'outbox',
     'jobs', 'action_audits', 'policy_versions', 'quotes', 'reservations',
-    'conversations', 'messages', 'policy_snapshots', 'kill_switch_state', '_migrations'
+    'conversations', 'messages', 'policy_snapshots', 'kill_switch_state',
+    'stock_balance', 'stock_movements', 'consumed_tokens', 'inbound_inbox',
+    'sheet_import_buffer', 'customer_pii_vault', 'data_purge_registry',
+    'knowledge_candidates', 'conversation_outcomes', '_migrations'
   ]
 
   const existingTables = db.prepare(`

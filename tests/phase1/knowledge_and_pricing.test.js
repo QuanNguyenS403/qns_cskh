@@ -26,46 +26,46 @@ describe('PHASE 1: Knowledge Base, Catalog & Pricing Service', () => {
   describe('1. Standard Product Catalog (Blueprint §9, Gate T01, T02, T03, T04)', () => {
     it('chứa đầy đủ các mẫu pijama chuẩn hóa với thông số vật lý', () => {
       assert.strictEqual(CATALOG.length, 3)
-      const daybreak = getProductBySkuOrSlug('QNS-DAYBREAK-SET')
-      assert.ok(daybreak)
-      assert.strictEqual(daybreak.price, 390000)
-      assert.strictEqual(daybreak.thicknessRating, 'medium')
-      assert.strictEqual(daybreak.sheernessRating, 'opaque')
-      assert.strictEqual(daybreak.stretch, 'none')
+      const feliz = getProductBySkuOrSlug('FELIZ-SET')
+      assert.ok(feliz)
+      assert.strictEqual(feliz.price, 698000)
+      assert.strictEqual(feliz.thicknessRating, 'medium')
+      assert.strictEqual(feliz.sheernessRating, 'opaque')
+      assert.strictEqual(feliz.stretch, 'none')
     })
 
     it('T01: Bảng đo tách bạch rõ số đo cơ thể (vòng) và số đo thành phẩm (phẳng)', () => {
-      const p = getProductBySkuOrSlug('QNS-DAYBREAK-SET')
+      const p = getProductBySkuOrSlug('FELIZ-SET')
       assert.ok(p.sizeChart.bodyMeasurements, 'Phải có số đo cơ thể')
       assert.ok(p.sizeChart.garmentMeasurements, 'Phải có số đo thành phẩm')
       assert.strictEqual(p.sizeChart.garmentMeasurements.measurementType, 'flat')
       
       // Số đo cơ thể là vòng dây (chest 82-88cm)
       assert.ok(p.sizeChart.bodyMeasurements.S.chest.includes('82–88 cm'))
-      // Số đo thành phẩm là đo phẳng ngang ngực (chestWidthFlat 49cm)
-      assert.strictEqual(p.sizeChart.garmentMeasurements.S.chestWidthFlat, '49 cm')
+      // Số đo thành phẩm là đo phẳng ngang ngực (chestWidthFlat 55,0 cm)
+      assert.strictEqual(p.sizeChart.garmentMeasurements.S.chestWidthFlat, '55,0 cm')
     })
 
     it('T02: Báo đúng tồn kho và không nhận bừa biến thể đã hết hàng', () => {
-      const stillwater = getProductBySkuOrSlug('QNS-STILLWATER-SET')
-      const navyVariant = stillwater.variants.find((v) => v.colorCode === 'caro_navy')
+      const galaxia = getProductBySkuOrSlug('GALAXIA-SET')
+      const navyVariant = galaxia.variants.find((v) => v.colorCode === 'caro_navy')
       const sizeS = navyVariant.sizes.find((s) => s.size === 'S')
       const sizeM = navyVariant.sizes.find((s) => s.size === 'M')
       const sizeL = navyVariant.sizes.find((s) => s.size === 'L')
 
       assert.strictEqual(sizeS.available, true)
-      assert.strictEqual(sizeL.available, true)
-      assert.strictEqual(sizeM, undefined, 'Size M hết hàng, không có trong danh sách khả dụng')
+      assert.strictEqual(sizeM.available, true)
+      assert.strictEqual(sizeL, undefined, 'Size L không có trong danh sách khả dụng')
     })
 
     it('T03: Xuất xứ vải chưa công bố = null, không bịa đặt xuất xứ Châu Âu', () => {
-      const daybreak = getProductBySkuOrSlug('QNS-DAYBREAK-SET')
-      assert.strictEqual(daybreak.fabricOrigin, null, 'Chưa xác minh xuất xứ phải để null, không bịa đặt')
+      const feliz = getProductBySkuOrSlug('FELIZ-SET')
+      assert.strictEqual(feliz.fabricOrigin, null, 'Chưa xác minh xuất xứ phải để null, không bịa đặt')
     })
 
     it('T04: Hướng dẫn giặt bảo quản có mã chuẩn quốc tế và hướng dẫn chi tiết', () => {
-      const daybreak = getProductBySkuOrSlug('QNS-DAYBREAK-SET')
-      const codes = daybreak.careLabels.map((c) => c.code)
+      const feliz = getProductBySkuOrSlug('FELIZ-SET')
+      const codes = feliz.careLabels.map((c) => c.code)
       assert.ok(codes.includes('WASH_30C_GENTLE'))
       assert.ok(codes.includes('DO_NOT_BLEACH'))
       assert.ok(codes.includes('DRY_LINE_SHADE'))
@@ -161,49 +161,47 @@ describe('PHASE 1: Knowledge Base, Catalog & Pricing Service', () => {
 
     it('B03 & T05: Tính toán tiền chuẩn xác số nguyên VND từ catalog', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', quantity: 1 }],
+        items: [{ sku: 'GALAXIA-SET', quantity: 1 }],
         paymentMethod: 'cod',
       })
 
       assert.strictEqual(quote.status, 'SUCCEEDED')
-      assert.strictEqual(quote.subtotal, 390000)
+      assert.strictEqual(quote.subtotal, 498000)
       assert.strictEqual(quote.discount, 0)
       assert.strictEqual(quote.shipping_fee, 30000)
-      assert.strictEqual(quote.total, 420000)
+      assert.strictEqual(quote.total, 528000)
       assert.strictEqual(Number.isInteger(quote.total), true)
       assert.ok(quote.quote_id.startsWith('QTE-'))
     })
 
     it('T08: Freeship được tính TRÊN SỐ TIỀN SAU GIẢM (discounted subtotal)', () => {
-      // 2 bộ QNS-DAYBREAK-SET = 390k x 2 = 780.000đ
-      // Chuyển khoản VietQR giảm 5% = 39.000đ
-      // Sau giảm = 741.000đ >= 500.000đ -> Đủ điều kiện Freeship
+      // 1 bộ FELIZ-SET = 698.000đ
+      // Chuyển khoản VietQR giảm 5% = 34.900đ
+      // Sau giảm = 663.100đ >= 500.000đ -> Đủ điều kiện Freeship
       const quoteFreeship = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', quantity: 2 }],
+        items: [{ sku: 'FELIZ-SET', quantity: 1 }],
         paymentMethod: 'bank_transfer',
       })
 
-      assert.strictEqual(quoteFreeship.subtotal, 780000)
-      assert.strictEqual(quoteFreeship.discount, 39000)
-      assert.strictEqual(quoteFreeship.shipping_fee, 0, 'Phải được freeship vì 741k > 500k')
-      assert.strictEqual(quoteFreeship.total, 741000)
+      assert.strictEqual(quoteFreeship.subtotal, 698000)
+      assert.strictEqual(quoteFreeship.discount, 34900)
+      assert.strictEqual(quoteFreeship.shipping_fee, 0, 'Phải được freeship vì 663.100đ >= 500k')
+      assert.strictEqual(quoteFreeship.total, 663100)
 
-      // Ca biên Gate T08: Tổng 510.000đ nhưng giảm 5% (25.500đ) -> Còn 484.500đ (< 500.000đ)
-      // Tạo sản phẩm giả định hoặc kịch bản giá
-      // Sử dụng QNS-STILLWATER-SET (550k) - 5% = 27.500đ -> còn 522.500đ -> Freeship
-      const quoteStillwater = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-STILLWATER-SET', quantity: 1 }],
+      // Ca biên Gate T08: GALAXIA-SET 498.000đ giảm 5% (24.900đ) -> còn 473.100đ (< 500.000đ) -> Tính phí ship 30.000đ
+      const quoteGalaxia = PricingService.calculateQuote(db, {
+        items: [{ sku: 'GALAXIA-SET', quantity: 1 }],
         paymentMethod: 'bank_transfer',
       })
-      assert.strictEqual(quoteStillwater.subtotal, 550000)
-      assert.strictEqual(quoteStillwater.discount, 27500)
-      assert.strictEqual(quoteStillwater.shipping_fee, 0)
-      assert.strictEqual(quoteStillwater.total, 522500)
+      assert.strictEqual(quoteGalaxia.subtotal, 498000)
+      assert.strictEqual(quoteGalaxia.discount, 24900)
+      assert.strictEqual(quoteGalaxia.shipping_fee, 30000)
+      assert.strictEqual(quoteGalaxia.total, 503100)
     })
 
     it('Báo giá lưu vào CSDL và kiểm tra được TTL còn hạn / hết hạn (Gate T07)', () => {
       const quoteRes = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', quantity: 1 }],
       })
 
       const fetched = PricingService.getQuote(db, quoteRes.quote_id)

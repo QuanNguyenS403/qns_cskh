@@ -1,5 +1,5 @@
 /**
- * STANDARDIZED PRODUCT CATALOG (Blueprint §9, §16.2, Prompt A Phase 1)
+ * STANDARDIZED PRODUCT CATALOG (Synced from D:\QNS Clothes\pijama\src\data\products.js & quannguyens.com)
  * Chuẩn hóa theo SKU và biến thể:
  * - Thành phần, độ dày, độ xuyên thấu, co giãn, nhãn giặt chuẩn.
  * - Tách bạch rõ số đo cơ thể (body) và số đo thành phẩm (garment), phương pháp đo (flat vs circumference).
@@ -8,46 +8,47 @@
 
 export const CATALOG = [
   {
-    sku: 'QNS-DAYBREAK-SET',
+    sku: 'FELIZ-SET',
     id: 'the-classic-set',
-    slug: 'the-classic-set',
-    name: 'The Classic Set (Daybreak)',
-    websiteName: 'The Classic Set',
-    subtitle: 'Pijama Phong Cách Châu Âu · Sọc Hồng Nắng Sớm',
+    slug: 'feliz-set',
+    name: 'FELIZ SET',
+    websiteName: 'FELIZ SET',
+    subtitle: 'Pijama Phong Cách Châu Âu · Sắc Đỏ Quyến Rũ',
     collection: 'Thu Đông 2026',
-    price: 390000,
-    originalPrice: 490000,
+    price: 698000,
+    originalPrice: null,
     currency: 'VND',
     badge: 'MỚI RA MẮT',
-    
+    preOrder: null,
+
     // Thuộc tính vật lý chuẩn hóa (D2: Các chứng chỉ/thông số chưa kiểm chứng = null)
     composition: '100% Sợi Tự Nhiên Cao Cấp (Natural Plant-Based Cotton-Modal Blend)',
     fabricOrigin: null, // CHƯA XÁC MINH = null, không bịa xuất xứ châu Âu
-    fabricDetail: 'Dệt thoi vân chéo thoáng khí 4 mùa · Thoáng mát mềm mại',
-    gsm: null,
-    oekoTex: null,
+    fabricDetail: 'Định lượng 165 GSM · Dệt thoi vân chéo thoáng khí 4 mùa · Tiêu chuẩn OEKO-TEX Standard 100 an toàn cho da',
+    gsm: 165,
+    oekoTex: 'OEKO-TEX Standard 100',
     thicknessRating: 'medium', // thin | medium | thick
     sheernessRating: 'opaque', // opaque (kín) | slightly_sheer | sheer
     stretch: 'none', // none (không co giãn) | mechanical | 2-way | 4-way
-    
+
     // Nhãn giặt chuẩn ký hiệu
     careLabels: [
-      { code: 'WASH_30C_GENTLE', text: 'Giặt máy chế độ nhẹ (delicate) hoặc giặt tay, nhiệt độ tối đa 30°C' },
-      { code: 'DO_NOT_BLEACH', text: 'Không sử dụng thuốc tẩy hoặc chất giặt rửa mạnh' },
-      { code: 'DRY_LINE_SHADE', text: 'Phơi trong bóng mát, tránh ánh nắng gắt trực tiếp' },
-      { code: 'DO_NOT_TUMBLE_DRY', text: 'Không sử dụng máy sấy nhiệt độ cao' },
-      { code: 'IRON_LOW', text: 'Ủi ở nhiệt độ thấp (tối đa 110°C) nếu cần' },
+      { code: 'WASH_30C_GENTLE', text: 'Giặt máy chế độ nhẹ, tốt nhất khi giặt tay' },
+      { code: 'DO_NOT_BLEACH', text: 'Không sử dụng chất tẩy quần áo hoặc bột giặt có chất tẩy mạnh' },
+      { code: 'DRY_LINE_SHADE', text: 'Bảo quản nơi khô ráo, không vắt hoặc xoắn mạnh' },
+      { code: 'DO_NOT_TUMBLE_DRY', text: 'Hạn chế sử dụng máy sấy nóng' },
+      { code: 'IRON_LOW', text: 'Ủi ở nhiệt độ thích hợp' },
     ],
 
     // Biến thể màu sắc & tồn kho
     variants: [
       {
-        colorCode: 'pink_stripe',
-        colorLabel: 'Sọc Hồng',
-        hex: '#EFAEA0',
+        colorCode: 'red',
+        colorLabel: 'Đỏ',
+        hex: '#80262F',
         sizes: [
-          { size: 'S', stock: 10, available: true },
-          { size: 'M', stock: 8, available: true },
+          { size: 'S', stock: 50, available: true },
+          { size: 'M', stock: 50, available: true },
         ],
       },
     ],
@@ -62,116 +63,55 @@ export const CATALOG = [
         M: { weight: '50–58 kg', height: '158–168 cm', chest: '89–95 cm', waist: '71–78 cm', hips: '93–98 cm' },
       },
       garmentMeasurements: {
-        description: 'Số đo thành phẩm thực tế của bộ đồ (Trải phẳng trên mặt bàn, đo ngang)',
-        measurementType: 'flat', // Đo ngang phẳng
-        S: { shirtLength: '64 cm', chestWidthFlat: '49 cm', sleeveLength: '53.5 cm', pantsLength: '90 cm', waistFlat: '32–42 cm' },
-        M: { shirtLength: '66 cm', chestWidthFlat: '52 cm', sleeveLength: '54.5 cm', pantsLength: '92 cm', waistFlat: '34–45 cm' },
+        description: 'Số đo thành phẩm thực tế của bộ đồ (Trải phẳng / Thông số chuẩn)',
+        measurementType: 'flat',
+        S: { shirtLength: '62,0 cm', chest: '110,0 cm', chestWidthFlat: '55,0 cm', sleeveLength: '54,0 cm', maxWaist: '103,7 cm', thigh: '69,1 cm', pantsLength: '90,8 cm' },
+        M: { shirtLength: '66,0 cm', chest: '118,0 cm', chestWidthFlat: '59,0 cm', sleeveLength: '56,0 cm', maxWaist: '103,7 cm', thigh: '73,0 cm', pantsLength: '94,8 cm' },
       },
     },
 
-    // Giới hạn vật lý trung thực (Blueprint §9.4, B16)
-    limitations: 'Phom suông thoải mái. Vải dệt thoi sợi tự nhiên không co giãn nên cần chọn đúng bảng đo ngang ngực áo.',
+    limitations: 'Phom suông thoải mái. Vải dệt thoi sợi tự nhiên không co giãn nên cần chọn đúng bảng đo theo số đo thực tế.',
   },
 
   {
-    sku: 'QNS-STILLWATER-SET',
+    sku: 'GALAXIA-SET',
     id: 'the-cafe-look',
-    slug: 'the-cafe-look',
-    name: 'The Café Look (Stillwater)',
-    websiteName: 'The Café Look',
-    subtitle: 'Pijama Phong Cách Châu Âu · Caro Navy Cổ Điển',
+    slug: 'galaxia-set',
+    name: 'GALAXIA SET',
+    websiteName: 'GALAXIA SET',
+    subtitle: 'Pijama Thiết Kế Cổ V · Caro Navy Tĩnh Tại',
     collection: 'Thu Đông 2026',
-    price: 550000,
-    originalPrice: 650000,
+    price: 498000,
+    originalPrice: null,
     currency: 'VND',
-    badge: 'BEST SELLER',
-    
-    composition: '100% Sợi Tự Nhiên Cao Cấp (Modal & Tencel Blend)',
+    badge: 'BÁN CHẠY NHẤT',
+    preOrder: null,
+
+    composition: '95% Modal Sợi Gỗ Tự Nhiên & 5% Spandex Cao Cấp',
     fabricOrigin: null,
-    fabricDetail: 'Dệt mịn bề mặt óng nhẹ tự nhiên · Mát mịn thân thiện da',
-    gsm: null,
+    fabricDetail: 'Định lượng 180 GSM · Xử lý vi sinh xoa mềm bề mặt · Cảm giác mướt mát, chống nhăn tự nhiên',
+    gsm: 180,
     oekoTex: null,
     thicknessRating: 'medium',
     sheernessRating: 'opaque',
     stretch: 'mechanical',
-    
+
     careLabels: [
-      { code: 'WASH_30C_GENTLE', text: 'Giặt nhẹ nước mát 30°C' },
-      { code: 'DO_NOT_BLEACH', text: 'Không dùng chất tẩy mạnh' },
-      { code: 'DRY_LINE_SHADE', text: 'Phơi trong bóng râm' },
-      { code: 'DO_NOT_TUMBLE_DRY', text: 'Không sấy máy' },
-      { code: 'IRON_LOW', text: 'Ủi bàn là hơi nước ở nhiệt độ thấp' },
+      { code: 'WASH_30C_GENTLE', text: 'Giặt máy chế độ nhẹ, tốt nhất khi giặt tay' },
+      { code: 'DO_NOT_BLEACH', text: 'Không sử dụng chất tẩy quần áo hoặc bột giặt có chất tẩy mạnh' },
+      { code: 'DRY_LINE_SHADE', text: 'Bảo quản nơi khô ráo, không vắt hoặc xoắn mạnh' },
+      { code: 'DO_NOT_TUMBLE_DRY', text: 'Hạn chế sử dụng máy sấy nóng' },
+      { code: 'IRON_LOW', text: 'Ủi ở nhiệt độ thích hợp' },
     ],
 
     variants: [
       {
         colorCode: 'caro_navy',
         colorLabel: 'Caro Navy',
-        hex: '#1E293B',
+        hex: '#222636',
         sizes: [
-          { size: 'S', stock: 12, available: true },
-          { size: 'L', stock: 6, available: true }, // M hiện đang hết hàng
-        ],
-      },
-    ],
-
-    sizeChart: {
-      unit: 'cm',
-      measurementMethod: 'flat_and_circumference',
-      bodyMeasurements: {
-        description: 'Số đo cơ thể người mặc tham khảo (Đo vòng thước dây)',
-        S: { weight: '40–49 kg', height: '150–160 cm', chest: '82–88 cm', waist: '62–70 cm', hips: '86–92 cm' },
-        L: { weight: '59–68 kg', height: '162–172 cm', chest: '96–104 cm', waist: '79–88 cm', hips: '99–106 cm' },
-      },
-      garmentMeasurements: {
-        description: 'Số đo thành phẩm thực tế của bộ đồ (Trải phẳng trên mặt bàn, đo ngang)',
-        measurementType: 'flat',
-        S: { shirtLength: '65 cm', chestWidthFlat: '50 cm', sleeveLength: '54 cm', pantsLength: '91 cm', waistFlat: '32–42 cm' },
-        L: { shirtLength: '69 cm', chestWidthFlat: '56 cm', sleeveLength: '56 cm', pantsLength: '95 cm', waistFlat: '37–48 cm' },
-      },
-    },
-
-    limitations: 'Màu Caro Navy tối màu, nên giặt riêng trong lần giặt đầu tiên.',
-  },
-
-  {
-    sku: 'QNS-HEARTH-SET',
-    id: 'the-evening-edit',
-    slug: 'the-evening-edit',
-    name: 'The Evening Edit (Hearth)',
-    websiteName: 'The Evening Edit',
-    subtitle: 'Pijama Phong Cách Châu Âu · Sọc Nâu Ấm Áp',
-    collection: 'Thu Đông 2026',
-    price: 750000,
-    originalPrice: 850000,
-    currency: 'VND',
-    badge: 'CAO CẤP',
-    
-    composition: '100% Sợi Tự Nhiên Cao Cấp (Modal & Cotton chải kỹ cao cấp)',
-    fabricOrigin: null,
-    fabricDetail: 'Dệt đầm tay êm ái, giữ nhiệt tốt cho tiết trời se lạnh hoặc phòng điều hòa',
-    gsm: null,
-    oekoTex: null,
-    thicknessRating: 'thick',
-    sheernessRating: 'opaque',
-    stretch: 'mechanical',
-    
-    careLabels: [
-      { code: 'WASH_30C_GENTLE', text: 'Giặt nhẹ tối đa 30°C' },
-      { code: 'DO_NOT_BLEACH', text: 'Không dùng chất tẩy' },
-      { code: 'DRY_LINE_SHADE', text: 'Phơi ngang trong bóng mát' },
-      { code: 'DO_NOT_TUMBLE_DRY', text: 'Không sấy máy nhiệt độ cao' },
-      { code: 'IRON_LOW', text: 'Ủi mặt trái ở nhiệt độ thấp' },
-    ],
-
-    variants: [
-      {
-        colorCode: 'brown_stripe',
-        colorLabel: 'Sọc Nâu',
-        hex: '#78350F',
-        sizes: [
-          { size: 'S', stock: 5, available: true },
-          { size: 'M', stock: 4, available: true },
+          { size: 'S', stock: 50, available: true },
+          { size: 'M', stock: 50, available: true },
         ],
       },
     ],
@@ -185,14 +125,80 @@ export const CATALOG = [
         M: { weight: '50–58 kg', height: '158–168 cm', chest: '89–95 cm', waist: '71–78 cm', hips: '93–98 cm' },
       },
       garmentMeasurements: {
-        description: 'Số đo thành phẩm thực tế của bộ đồ (Trải phẳng trên mặt bàn, đo ngang)',
+        description: 'Số đo thành phẩm thực tế của bộ đồ (Oversize phóng khoáng)',
         measurementType: 'flat',
-        S: { shirtLength: '66 cm', chestWidthFlat: '51 cm', sleeveLength: '54 cm', pantsLength: '91 cm', waistFlat: '32–42 cm' },
-        M: { shirtLength: '68 cm', chestWidthFlat: '54 cm', sleeveLength: '55 cm', pantsLength: '93 cm', waistFlat: '35–46 cm' },
+        S: { shirtLength: '66,5 cm', chest: '127,0 cm', chestWidthFlat: '63,5 cm', sleeveLength: '50,2 cm', maxWaist: '≈108,0 cm', thigh: '68,9 cm', pantsLength: '96,3 cm' },
+        M: { shirtLength: '70,5 cm', chest: '135,0 cm', chestWidthFlat: '67,5 cm', sleeveLength: '54,2 cm', maxWaist: '≈116,0 cm', thigh: '72,8 cm', pantsLength: '100,3 cm' },
       },
     },
 
-    limitations: 'Chất vải 190 GSM đầm ấm phù hợp mùa thu đông hoặc phòng điều hòa; không phù hợp mặc giữa trưa hè nắng nóng.',
+    limitations: 'Màu Caro Navy tối màu, nên giặt riêng trong lần giặt đầu tiên; không ngâm bột giặt có chất tẩy mạnh.',
+  },
+
+  {
+    sku: 'BLANCA-SET',
+    id: 'the-evening-edit',
+    slug: 'blanca-set',
+    name: 'BLANCA SET',
+    websiteName: 'BLANCA SET',
+    subtitle: 'Pijama Thiết Kế Quý Phái · Sắc Trắng Tinh Khôi',
+    collection: 'Thu Đông 2026',
+    price: 989000,
+    originalPrice: null,
+    currency: 'VND',
+    badge: 'PHIÊN BẢN GIỚI HẠN',
+    preOrder: {
+      enabled: true,
+      leadTimeDays: [7, 10],
+      message: 'Hàng đặt trước — Giao hàng dự kiến trong 7-10 ngày làm việc',
+    },
+
+    composition: '100% Tencel Lyocell Thượng Hạng Dáng Rủ',
+    fabricOrigin: null,
+    fabricDetail: 'Định lượng 190 GSM · Dệt bóng mờ tone-on-tone sang trọng · Thấm hút gấp 1.5 lần cotton, mềm rũ tự nhiên',
+    gsm: 190,
+    oekoTex: null,
+    thicknessRating: 'thick',
+    sheernessRating: 'opaque',
+    stretch: 'mechanical',
+
+    careLabels: [
+      { code: 'WASH_30C_GENTLE', text: 'Giặt máy chế độ nhẹ, tốt nhất khi giặt tay' },
+      { code: 'DO_NOT_BLEACH', text: 'Không sử dụng chất tẩy quần áo hoặc bột giặt có chất tẩy mạnh' },
+      { code: 'DRY_LINE_SHADE', text: 'Bảo quản nơi khô ráo, không vắt hoặc xoắn mạnh' },
+      { code: 'DO_NOT_TUMBLE_DRY', text: 'Hạn chế sử dụng máy sấy nóng' },
+      { code: 'IRON_LOW', text: 'Ủi ở nhiệt độ thích hợp' },
+    ],
+
+    variants: [
+      {
+        colorCode: 'white',
+        colorLabel: 'Trắng',
+        hex: '#F8F9FA',
+        sizes: [
+          { size: 'S', stock: 50, available: true },
+          { size: 'M', stock: 50, available: true },
+        ],
+      },
+    ],
+
+    sizeChart: {
+      unit: 'cm',
+      measurementMethod: 'flat_and_circumference',
+      bodyMeasurements: {
+        description: 'Số đo cơ thể người mặc tham khảo (Đo vòng thước dây)',
+        S: { weight: '42–50 kg', height: '152–162 cm', chest: '82–86 cm', waist: '64–70 cm', hips: '86–92 cm' },
+        M: { weight: '51–58 kg', height: '160–167 cm', chest: '87–93 cm', waist: '71–77 cm', hips: '93–98 cm' },
+      },
+      garmentMeasurements: {
+        description: 'Số đo thành phẩm thực tế của bộ đồ',
+        measurementType: 'flat',
+        S: { shirtLength: '66 cm', chestWidthFlat: '51 cm', sleeveLength: '54 cm', pantsLength: '94 cm', waistFlat: '32–42 cm' },
+        M: { shirtLength: '68 cm', chestWidthFlat: '54 cm', sleeveLength: '55 cm', pantsLength: '96 cm', waistFlat: '35–46 cm' },
+      },
+    },
+
+    limitations: 'Phiên bản giới hạn hàng đặt trước (Pre-order 7–10 ngày làm việc). Chất vải 190 GSM đầm mượt sang trọng.',
   },
 ]
 

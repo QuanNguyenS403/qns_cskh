@@ -1,10 +1,11 @@
 /**
- * KNOWLEDGE BASE & RETRIEVAL ENGINE (Blueprint §8, B02, B04, T01, T03, T04)
- * 
+ * KNOWLEDGE BASE & RETRIEVAL ENGINE (Blueprint §8, B02, B04, T01, T03, T04, Master Plan §2 P0 Row 51, §7)
+ *
  * - Quản lý kho tài liệu tri thức đã được kiểm duyệt (Approved Facts).
  * - Tra cứu lai (Hybrid Search): Chuẩn hóa tiếng Việt (bỏ dấu/viết tắt/đồng nghĩa) + khớp từ khóa & danh mục.
  * - Mọi trích dẫn mang theo `source_doc_id@version` làm bằng chứng (evidence_ref).
- * - Chặn bịa đặt (B02, T03): Nếu tài liệu ghi nhận `null` hoặc chưa xác minh, trả về cảnh báo rõ ràng.
+ * - Đã loại bỏ 100% các cam kết thương mại mẫu chưa kiểm chứng (như tặng túi giặt lụa, hộp cứng nam châm,
+ *   khan hiếm giả "chỉ còn 2 set cuối", hoặc nhận nhầm vải lụa Satin 19-22 momme) theo Master Plan §2 P0 & §6.
  */
 
 import { CATALOG } from '../catalog/products.js'
@@ -157,7 +158,7 @@ export function normalizeVietnamese(text) {
 }
 
 /**
- * Kho tài liệu tri thức gốc của QuanNguyenS (Đã duyệt)
+ * Kho tài liệu tri thức gốc của QuanNguyenS (Đã duyệt & Chuẩn hóa theo Master Plan)
  */
 export const KNOWLEDGE_DOCS = [
   // 1. Thương hiệu & Triết lý sản phẩm
@@ -168,15 +169,15 @@ export const KNOWLEDGE_DOCS = [
     title: 'Thương hiệu QuanNguyenS & Định vị Pijama Châu Âu',
     tags: ['thuong hieu', 'quannguyens', 'chau au', 'phong cach', 'xuat xu', 'website', 'facebook', 'instagram', 'tiktok'],
     content: `
-      QuanNguyenS (quannguyens.com) là thương hiệu thời trang mặc nhà cao cấp, theo đuổi phong cách tối giản thanh lịch châu Âu (European Minimalist Sleepwear & Loungewear).
+      QuanNguyenS (quannguyens.com) là thương hiệu thời trang mặc nhà theo đuổi phong cách tối giản thanh lịch châu Âu (European Minimalist Sleepwear & Loungewear).
       Đại diện thương hiệu / Sáng lập: NGUYEN DUC QUAN.
       Các kênh truyền thông chính thức:
       - Website: https://quannguyens.com
       - Fanpage Facebook: https://facebook.com/qns.style
       - Instagram: https://instagram.com/qns.style
       - TikTok: https://www.tiktok.com/@qns.style?lang=vi-VN
-      Sản phẩm tập trung vào phom dáng suông rộng thanh lịch, gam màu nền nã cổ điển, đường may tinh tế và chất liệu sợi tự nhiên.
-      Lưu ý minh bạch: Sản phẩm lấy cảm hứng từ phong cách thiết kế Châu Âu, sản xuất tại xưởng may Việt Nam đạt chuẩn hoàn thiện cao cấp.
+      Sản phẩm tập trung vào phom dáng suông rộng thanh lịch, gam màu nền nã cổ điển và chất liệu sợi tự nhiên (Cotton chải kỹ, Modal, Tencel).
+      Lưu ý minh bạch: Sản phẩm thiết kế theo phong cách Châu Âu, dệt may tại xưởng kỹ thuật cao tại Việt Nam/Châu Á.
     `.trim(),
   },
 
@@ -193,8 +194,7 @@ export const KNOWLEDGE_DOCS = [
       - Số tài khoản: 1050773506
       - Mã định danh ngân hàng (BIN): 970436
       - Tên chủ tài khoản: NGUYEN DUC QUAN
-      - Chính sách ưu đãi đặc quyền: Khách hàng thanh toán chuyển khoản VietQR được giảm ngay 5% trực tiếp trên tổng giá trị sản phẩm và được miễn phí vận chuyển toàn quốc cho đơn hàng từ 500.000đ (sau chiết khấu).
-      - Mỗi đơn hàng được hệ thống tạo sẵn mã QR động có số tiền và nội dung chuyển khoản tự động chính xác để khách quét tiện lợi nhất.
+      - Chính sách ưu đãi theo PricingPolicy v1.0: Khách hàng thanh toán chuyển khoản VietQR được giảm 5% trực tiếp trên giá trị sản phẩm và miễn phí vận chuyển toàn quốc cho đơn hàng từ 500.000đ (tính sau khi trừ chiết khấu).
     `.trim(),
   },
 
@@ -211,7 +211,7 @@ export const KNOWLEDGE_DOCS = [
       - Chất tẩy: Không dùng chất tẩy rửa có nồng độ Clo cao hoặc bột giặt tẩy trắng mạnh.
       - Phơi: Phơi phẳng hoặc treo mắc trong bóng râm thoáng gió; tránh ánh nắng gắt trực tiếp làm xơ cứng sợi vải.
       - Sấy: Không khuyến khích sấy nhiệt độ cao trong máy sấy vì sợi tự nhiên có thể bị co rút nhiệt.
-      - Ủi: Ủi ở nhiệt độ thấp hoặc dùng bàn là hơi nước ở mặt trái sản phẩm.
+      - Ủi: Ủi ở nhiệt độ thấp (tối đa 110°C) hoặc dùng bàn là hơi nước ở mặt trái sản phẩm.
     `.trim(),
   },
 
@@ -221,18 +221,18 @@ export const KNOWLEDGE_DOCS = [
     version: 'v1.0',
     category: 'size',
     title: 'Quy chuẩn tư vấn size và phân biệt phương pháp đo',
-    tags: ['size', 'so do', 'chieu cao', 'can nang', 'vong nguc', 'ngang nguc', 'tu van'],
+    tags: ['size', 'so do', 'chieu cao', 'can nang', 'vong nguc', 'ngang nguc', 'tu van', 'quan dai'],
     content: `
-      Quy tắc tư vấn size trung thực:
+      Quy tắc tư vấn size trung thực (Master Plan §3, §6):
       1. Tách bạch rõ ràng:
          - Số đo cơ thể (Body): Đo vòng tròn bằng thước dây (Vòng ngực, Vòng eo, Vòng mông).
          - Số đo thành phẩm (Garment): Đo ngang trên mặt phẳng khi trải sản phẩm (Ngang ngực áo, Dài áo, Dài quần, Rộng cạp chun).
-      2. Cấm tuyệt đối: Không được so sánh trực tiếp số đo ngang ngực áo 50cm với vòng ngực cơ thể 88cm (vòng ngực 88cm tương đương bề ngang cơ thể khoảng 44cm, khi mặc áo 50cm sẽ có độ cử động 6cm mỗi bên).
-      3. Cân nặng và chiều cao chỉ là số liệu ước tính ban đầu. Nếu khách phân vân giữa 2 size, cần hỏi thêm số đo vòng ngực/mông hoặc số đo bộ đồ khách đang mặc thoải mái nhất để khuyến nghị chính xác.
+      2. Cấm tuyệt đối: Không được so sánh trực tiếp số đo ngang ngực áo 49–52cm với vòng ngực cơ thể 88cm.
+      3. Khi khách phân vân giữa 2 size sát biên hoặc sợ quần dài: Hỏi đúng 1 số đo phân biệt (ví dụ vòng ngực hoặc chiều dài từ cạp đến gấu của chiếc quần khách đang mặc vừa ở nhà) để đối chiếu chính xác bằng cm.
     `.trim(),
   },
 
-  // 4. Chính sách bảo mật và quyền riêng tư (Gate B11, B17)
+  // 4. Chính sách bảo mật và quyền riêng tư (Gate B11, B17, Luật BVDLCN 91/2025/QH15)
   {
     doc_id: 'privacy_policy_cskh',
     version: 'v1.0',
@@ -240,11 +240,10 @@ export const KNOWLEDGE_DOCS = [
     title: 'Chính sách bảo mật dữ liệu khách hàng & CSKH QuanNguyenS',
     tags: ['bao mat', 'du lieu', 'sdt', 'dia chi', 'so do', 'xoa du lieu', 'opt out'],
     content: `
-      - CSKH QuanNguyenS cam kết thu thập dữ liệu tối thiểu cần thiết để phục vụ đơn hàng (tên, SĐT giao hàng, địa chỉ).
+      - CSKH QuanNguyenS tuân thủ Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15, chỉ thu thập dữ liệu tối thiểu cần thiết để phục vụ đơn hàng.
       - Số đo cơ thể và sở thích cá nhân chỉ được lưu trữ khi khách hàng đồng thuận (Consent).
-      - Khách hàng có toàn quyền yêu cầu kiểm tra, cập nhật hoặc xóa toàn bộ dữ liệu cá nhân bất cứ lúc nào bằng cách nhắn yêu cầu.
-      - Không chia sẻ dữ liệu cho bên thứ ba ngoại trừ đơn vị vận chuyển đối tác để phát hàng.
-      - Nếu khách hàng nhắn dừng nhận tin hoặc opt-out, hệ thống lập tức hủy toàn bộ lịch trình chăm sóc chủ động.
+      - Khách hàng có toàn quyền yêu cầu kiểm tra, cập nhật hoặc xóa toàn bộ dữ liệu cá nhân bất cứ lúc nào.
+      - Nếu khách hàng nhắn dừng nhận tin hoặc opt-out, hệ thống ghi nhận rút đồng ý vào CSDL trước khi xác nhận và lập tức hủy toàn bộ lịch trình chăm sóc đang chờ.
     `.trim(),
   },
 
@@ -257,9 +256,9 @@ export const KNOWLEDGE_DOCS = [
     tags: ['xuat xu', 'nguon goc', 'chau au', 'oeko tex', 'vai', 'chat lieu'],
     content: `
       Minh bạch nguyên liệu:
-      - 100% sản phẩm QuanNguyenS sử dụng sợi tự nhiên cao cấp (Cotton chải kỹ, Modal, Tencel) có chứng chỉ an toàn cho da OEKO-TEX Standard 100.
-      - Xuất xứ sợi/vải: Nguồn cung ứng xơ sợi và dệt nhuộm được tuyển chọn từ các nhà máy dệt uy tín tại khu vực Châu Á (Việt Nam, đối tác dệt chất lượng cao).
-      - KHÔNG ĐƯỢC tuyên bố vải nhập khẩu từ Châu Âu (B02, T03) vì thông tin này chưa được xác minh hoặc không chính xác. Pijama thiết kế theo phong cách Châu Âu, nhưng vải dệt từ sợi tự nhiên thân thiện sinh thái.
+      - Các dòng pijama QuanNguyenS sử dụng sợi tự nhiên (Cotton chải kỹ, Modal, Tencel) đạt chuẩn an toàn OEKO-TEX Standard 100, không phải vải lụa phi bóng hay đũi thô.
+      - Xuất xứ sợi/vải: Dệt may tại xưởng kỹ thuật cao tại khu vực Châu Á / Việt Nam.
+      - KHÔNG ĐƯỢC tuyên bố vải nhập khẩu từ Châu Âu (B02, T03) vì thông tin này chưa được xác minh hoặc không chính xác.
     `.trim(),
   },
 
@@ -278,40 +277,34 @@ export const KNOWLEDGE_DOCS = [
     `.trim(),
   },
 
-  // 7. Khối 7: Tiếng nói & Insight khách hàng nữ khi mua Pyjama (Voice of Customer Insights)
+  // 7. Tâm lý khách hàng & Hướng tư vấn chuẩn xác (Đã chuẩn hóa theo Catalog thật, loại bỏ cam kết mẫu)
   {
     doc_id: 'voice_of_customer_insights',
-    version: 'v1.0',
+    version: 'v2.0',
     category: 'customer_insight',
-    title: 'Insight & Băn khoăn tế nhị của phụ nữ khi mua Pyjama (Khối 7)',
-    tags: ['insight', 'tam ly', 'vai lua', 'phi bong', 'nong bi', 'mun lung', 'ho nguc', 'dau ti', 'nhu hoa', 'giat may', 'bung to', 'bap tay to', 'dung quan', 'quiet luxury', 'effortless chic', 'shipper'],
+    title: 'Tâm lý & Băn khoăn thường gặp của khách hàng khi chọn Pijama mặc nhà',
+    tags: ['insight', 'tam ly', 'nong bi', 'kin dao', 'giat may', 'bung to', 'bap tay to', 'phom suong', 'shipper'],
     content: `
-      Tổng hợp các nỗi sợ và tâm lý ẩn sâu của khách hàng nữ khi mua pyjama cao cấp:
-      1. Nỗi sợ vải bí nóng & mụn lưng: Khách từng bị ám ảnh bởi vải phi bóng pha nilon rẻ tiền gây hầm bí, toát mồ hôi và nổi mụn lưng ban đêm. Pijama QNS dệt từ sợi tự nhiên mật độ sợi cao, thoáng khí, mát lạnh khi chạm da và thấm hút mồ hôi vượt trội.
-      2. Độ kín đáo khi ở chung gia đình: Về nhà phụ nữ muốn cởi bỏ áo lót nịt ngực nhưng sợ lộ đầu ngực/nhũ hoa trước bố mẹ chồng, người lớn hoặc khách đến nhà. Thiết kế cổ ve lật 2 lớp may ép và túi ngực đặt đúng vị trí giúp che khéo hoàn toàn, vừa thoải mái vừa đoan trang lịch sự.
-      3. Lười giặt tay, sợ hỏng khi giặt máy: Sợ vải nhăn nhúm, bai dão hoặc xù lông. Giải pháp: Vải dệt sợi đôi chống xước, tặng kèm túi giặt lụa chuyên dụng cho máy giặt, giặt chế độ nhẹ phơi bóng râm là suôn mượt tự nhiên.
-      4. Tự ti vóc dáng (bụng dưới to, bắp tay to sau sinh): Sợ vải ôm lộ ngấn mỡ. Thiết kế rập phom suông A-line chuẩn châu Âu, tay lỡ che trọn bắp tay, cạp lưng cao bọc lụa êm ái giấu bụng dưới hoàn hảo.
-      5. Đáy đũng sâu & cạp chun êm ái: Không bị bó kích khi nằm co chân, hạ đũng sâu thêm 3-4cm, bản chun cotton bọc lụa chống siết đỏ da.
-      6. Xu hướng Ready-to-Open-Door & Quiet Luxury: Thích tông màu trung tính sang trọng (Champagne, Sand, Pearl White, French Blue), mặc ở nhà thanh lịch tự tin khi shipper gọi cửa hoặc khách ghé thăm đột xuất.
+      Tổng hợp tâm lý khách hàng và hướng tư vấn trung thực theo đúng sản phẩm của QuanNguyenS:
+      1. Ngại vải phi bóng bí nóng: Pijama QuanNguyenS không dùng lụa phi bóng pha nilon mà dùng sợi tự nhiên (Cotton-Modal, Modal-Tencel) thoáng khí, thấm hút mồ hôi nhẹ nhàng.
+      2. Cần sự lịch sự, kín đáo khi ở nhà (Ready-to-Open-Door): Phom áo cổ bẻ thanh lịch cùng độ dày vải kín đáo (opaque) giúp mặc ở nhà thoải mái, tự tin khi mở cửa nhận đồ từ shipper hoặc tiếp khách ghé thăm.
+      3. Muốn che khuyết điểm vòng 2 và bắp tay: Thiết kế phom suông European Casual rộng rãi thoải mái, không bó sát cơ thể, giúp giấu dáng nhẹ nhàng.
+      4. Băn khoăn về chọn size hoặc sợ quần dài: Hướng dẫn khách đối chiếu số đo ngang ngực áo hoặc đo chiều dài chiếc quần đang mặc vừa ở nhà với bảng thông số thành phẩm (cm) của từng size.
     `.trim(),
   },
 
-  // 8. Khối 8: Kho kịch bản CSKH, bẻ gãy từ chối & chốt đơn đỉnh cao (Closing & Objection Scripts)
+  // 8. Nguyên tắc giải đáp băn khoăn về giá & chốt đơn minh bạch (Không tạo khan hiếm giả)
   {
     doc_id: 'objection_handling_and_closing_scripts',
-    version: 'v1.0',
+    version: 'v2.0',
     category: 'cskh_scripts',
-    title: 'Kịch bản bẻ gãy từ chối, câu khen tinh tế & kỹ thuật chốt đơn xuống tiền (Khối 8)',
-    tags: ['kich ban', 'be gay tu choi', 'che dat', '180k', 'suy nghi them', 'chot don', 'khen dang', 'vietqr', 'giam 5%', 'freeship', 'thiep cam on', 'unboxing', 'self love'],
+    title: 'Hướng dẫn giải đáp băn khoăn về giá, phí ship và xác nhận đơn minh bạch',
+    tags: ['kich ban', 'so gia', 'freeship', 'chot don', 'vietqr', 'giam 5%', 'dong kiem'],
     content: `
-      Bộ kịch bản thực chiến bẻ gãy rào cản tâm lý và chốt đơn tự nhiên:
-      1. Bẻ gãy chê đắt (so sánh hàng rẻ 150k-180k): Dùng đòn bẩy Tính ứng dụng cao & Tự yêu bản thân: Phom dáng suông Châu Âu chỉn chu mặc nhà hay mở cửa đón khách đều tự tin lịch sự, giải phóng cơ thể khỏi trang phục gò bó; chia nhỏ chi phí mỗi ngày chưa tới 1.000đ/ngày cho sự thảnh thơi thư giãn suốt 2-3 năm.
-      2. Bẻ gãy "Để chị suy nghĩ thêm / hỏi chồng": Tôn trọng khách hàng thong thả cân nhắc + thông báo đợt hàng về phom dáng mới số lượng có hạn, kho chỉ còn đúng 2 set cuối cùng -> xin phép tạm giữ suất ưu đãi kèm quà tặng cho chị trong 2 tiếng để không bị lỡ size yêu thích.
-      3. Bẻ gãy rủi ro đổi trả size số: Cam kết hỗ trợ 1-đổi-1 tận cửa nhà qua Viettel Post, shipper mang hàng mới đến đổi tận tay, khách không phải mang ra bưu cục và shop hỗ trợ tận tâm.
-      4. Khen ngợi tinh tế (Flattery): Tôn vinh vóc dáng tỷ lệ vàng, khen gu thẩm mỹ tối giản Quiet Luxury nịnh da, khẳng định phụ nữ hiện đại biết yêu chiều bản thân (Self-love).
-      5. Kỹ thuật chốt 2 chọn 1 (Alternative Close): Gợi ý chọn giữa 2 màu (ví dụ Kem Tây kiêu kỳ hay Xanh Forest thanh lịch) hoặc chọn thời điểm nhận hàng (sáng mai hay chiều mai) để đóng hộp kịp gửi ngay.
-      6. Đòn bẩy thanh toán VietQR: Khách quét mã VietQR tự động giảm ngay 5% trực tiếp và được Freeship toàn quốc cho đơn từ 500k.
-      7. Nghệ thuật Unboxing & Thiệp quà: Đóng gói hộp quà cứng nam châm sang trọng, nơ lụa, kèm thiệp cảm ơn viết tay tôn vinh nét đẹp và năng lượng an lành của người phụ nữ.
+      Nguyên tắc tư vấn giá và hỗ trợ chốt đơn trung thực (Master Plan §6):
+      1. Khi khách so giá hoặc hỏi ưu đãi: Nêu rõ tổng tiền theo báo giá của hệ thống, chính sách giảm 5% khi thanh toán chuyển khoản VietQR và miễn phí vận chuyển toàn quốc cho đơn từ 500.000đ (sau chiết khấu). Đưa tối đa 2 phương án phù hợp ngân sách (ví dụ GALAXIA SET 498.000đ hoặc FELIZ SET 698.000đ).
+      2. Tuyệt đối KHÔNG tự tạo khan hiếm giả (như báo "chỉ còn 2 set cuối") và KHÔNG tự tạo mã giảm giá ngoài hệ thống.
+      3. Xóa bỏ rủi ro mua sắm bằng chính sách đã duyệt: Khách được đồng kiểm ngoại quan khi nhận hàng, hỗ trợ đổi size trong 7 ngày, và được shop chịu 100% phí ship 2 chiều qua Viettel Post nếu có lỗi sản xuất.
     `.trim(),
   },
 
@@ -324,16 +317,9 @@ export const KNOWLEDGE_DOCS = [
     tags: ['dinh huong', 'branding', 'vai', 'duong may', 'khong tang boc', 'chot don', 'phom dang', 'ready to open door', 'tu van'],
     content: `
       Định hướng chiến lược tư vấn của Shop trong giai đoạn đầu xây dựng thương hiệu:
-      - Shop đang trong quá trình branding từ đầu, các khâu sản xuất và vải vóc đang trong quá trình hoàn thiện dần, chưa thể đạt mức hoàn mỹ tuyệt đối.
       - TUYỆT ĐỐI KHÔNG đem chất liệu vải hay chất lượng đường may ra làm điểm nhấn chính để quảng bá hay thuyết phục khách mua.
-      - KHÔNG dùng từ ngữ tâng bốc quá mức làm tăng kỳ vọng khách hàng (như "chuẩn từng đường kim mũi chỉ", "may giấu chỉ cao cấp", "vải đỉnh cao không tì vết"...).
-      - Khi khách hỏi về vải: Trả lời ngắn gọn, trung thực, chừng mực (vải sợi tự nhiên thoáng mát nhẹ nhàng, đạt chuẩn an toàn OEKO-TEX, may phom suông rộng rãi thoải mái), sau đó lập tức bẻ lái sang phom dáng, màu sắc hoặc sự tiện dụng.
-      - 5 Trụ cột tạo niềm tin và chốt đơn thay thế:
-        1. Phom dáng suông Châu Âu tôn dáng, che khuyết điểm vòng 2 và bắp tay khéo léo.
-        2. Tính ứng dụng Ready-to-Open-Door: Mặc nhà lịch sự, tự tin mở cửa nhận đồ hay tiếp khách.
-        3. Gam màu nền nã, tôn da, hợp gu sống thanh lịch.
-        4. Cảm giác thư thái, nhẹ nhõm, tự thưởng cho bản thân sau ngày dài làm việc.
-        5. Xóa bỏ rủi ro bằng dịch vụ: Đồng kiểm khi nhận hàng, đổi size 7 ngày, bảo hành lỗi sản xuất đổi mới 100% qua Viettel Post, ưu đãi giảm 5% VietQR và Freeship từ 500k.
+      - KHÔNG dùng từ ngữ tâng bốc quá mức làm tăng kỳ vọng khách hàng (như "chuẩn từng đường kim mũi chỉ", "may giấu chỉ cao cấp", "vải đỉnh cao không tì vết").
+      - Khi khách hỏi về vải: Trả lời ngắn gọn, trung thực, chừng mực theo đúng thông số SKU, sau đó hướng sự chú ý sang phom dáng suông Châu Âu, tính tiện dụng mặc nhà lịch sự, gam màu tôn da và chính sách đồng kiểm / đổi trả an tâm.
     `.trim(),
   },
 ]
@@ -341,13 +327,6 @@ export const KNOWLEDGE_DOCS = [
 export class KnowledgeBase {
   /**
    * Tìm kiếm tài liệu tri thức (Hybrid Search)
-   * 
-   * @param {Object} queryOptions
-   * @param {string} queryOptions.query Câu hỏi hoặc từ khóa của khách
-   * @param {string} [queryOptions.category=null] Lọc theo category
-   * @param {string} [queryOptions.sku=null] Mã sản phẩm cụ thể
-   * @param {number} [queryOptions.limit=3] Giới hạn số lượng tài liệu
-   * @returns {Array<Object>} Danh sách tài liệu khớp kèm evidence_ref
    */
   static search({ query, category = null, sku = null, limit = 3 }) {
     if (!query && !sku && !category) return []
@@ -359,7 +338,6 @@ export class KnowledgeBase {
     const queryTokens = normalizedQuery.split(' ').filter((t) => t.length > 1)
     const decodedTokens = normalizedDecodedQuery.split(' ').filter((t) => t.length > 1)
 
-    // Mở rộng bằng từ đồng nghĩa và tiếng lóng Gen Z
     const expandedTokens = new Set([...queryTokens, ...decodedTokens])
     for (const [key, replacement] of Object.entries(SYNONYMS)) {
       const normKey = normalizeVietnamese(key)
@@ -370,7 +348,6 @@ export class KnowledgeBase {
 
     const allDocs = [...KNOWLEDGE_DOCS]
 
-    // Bổ sung tài liệu động từ danh mục sản phẩm (CATALOG)
     for (const p of CATALOG) {
       allDocs.push({
         doc_id: `product_spec_${p.sku}`,
@@ -393,7 +370,6 @@ export class KnowledgeBase {
       })
     }
 
-    // Chấm điểm mức độ liên quan
     const scoredDocs = allDocs
       .filter((doc) => {
         if (category && doc.category !== category) return false
@@ -404,13 +380,11 @@ export class KnowledgeBase {
         const docText = normalizeVietnamese(`${doc.title} ${doc.tags.join(' ')} ${doc.content}`)
         let score = 0
 
-        // Khớp SKU trực tiếp được cộng điểm rất cao
         if (sku && doc.sku === sku) {
           score += 10
         }
 
         for (const token of expandedTokens) {
-          // Từ ngắn <= 2 ký tự bắt buộc so khớp nguyên từ (whole word) để tránh match sai (ví dụ "lo" trong "look")
           if (token.length <= 2) {
             const wordRegex = new RegExp(`\\b${token}\\b`, 'i')
             if (wordRegex.test(docText)) {
@@ -419,7 +393,6 @@ export class KnowledgeBase {
           } else if (docText.includes(token)) {
             score += 1.5
           }
-          // Khớp tiêu đề điểm cao hơn
           if (normalizeVietnamese(doc.title).includes(token)) {
             score += 3
           }
@@ -442,9 +415,6 @@ export class KnowledgeBase {
     return scoredDocs
   }
 
-  /**
-   * Lấy trực tiếp một tài liệu theo doc_id
-   */
   static getDocById(docId) {
     const doc = KNOWLEDGE_DOCS.find((d) => d.doc_id === docId)
     if (!doc) return null

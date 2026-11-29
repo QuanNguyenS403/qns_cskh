@@ -1,14 +1,14 @@
 /**
- * ORDER & PAYMENT TRANSACTIONAL SERVICE (Blueprint §10, §11, §12, Gates B05-B10, T11-T22)
- * 
- * - prepare_order & commit_order: Token xác nhận HMAC-SHA256 gắn hash payload, TTL 5 phút, single-use.
- * - get_order: Phân quyền đối tượng (B10, X12) - mã đơn 1 mình không đủ, bắt buộc khớp SĐT.
- * - create_payment_request: Thông tin tài khoản chỉ đọc từ cấu hình bảo mật server (B09, B19).
- * - reconcile_payment: Ràng buộc duy nhất gateway + transaction_id chống trùng (B08, T13), xử lý thiếu/thừa/trùng (X17, X18).
+ * ORDER & PAYMENT TRANSACTIONAL SERVICE (Blueprint §10, §11, §12, Master Plan §1 Decision 2, §2 P0 Row 49)
+ *
+ * - prepare_order & commit_order: Token xác nhận HMAC-SHA256 gắn hash payload, TTL 5 phút, single-use bền vững trong SQLite.
+ * - Giao dịch nguyên tử (Atomic Transaction): Chốt đơn + Tiêu thụ Quote + Trừ tồn thực (`stock_balance`) + Lưu kết quả Idempotency trong cùng 1 transaction.
+ * - Khi hết hàng (2 khách tranh món cuối): chỉ tối đa 1 đơn thành công, khách còn lại nhận tối đa 2 phương án thay thế thật (`alternatives`).
+ * - Phát lại (Replay) với cùng `idempotencyKey` trả về đúng mã đơn đã tạo, không bao giờ tạo đơn trùng.
  */
 
 import crypto from 'node:crypto'
-import { config } from '../config/env.js'
+import { config, normalizeShopId } from '../config/env.js'
 import { PricingService } from '../pricing/pricingService.js'
 import { InventoryService } from '../inventory/inventoryService.js'
 import { generateConfirmationToken, verifyConfirmationToken } from '../security/tokenService.js'
@@ -21,8 +21,8 @@ export class OrderService {
    * Kiểm tra quote, giữ tồn kho thời gian thực, cấp token xác nhận có hash payload
    */
   static prepareOrder(db, {
-    tenantId = 'default',
-    shopId = 'quannguyens',
+    tenantId = config.DEFAULT_TENANT_ID,
+    shopId = config.DEFAULT_SHOP_ID,
     quoteId,
     customerName,
     customerPhone,
@@ -36,6 +36,8 @@ export class OrderService {
         message: 'quoteId, customerName, customerPhone, và shippingAddress là bắt buộc',
       }
     }
+
+    const canonicalShopId = normalizeShopId(shopId)
 
     // 1. Kiểm tra báo giá (Quote) còn hạn hay không (Gate T07)
     const quoteResult = PricingService.getQuote(db, quoteId)
@@ -61,7 +63,7 @@ export class OrderService {
     for (const item of quote.items) {
       const resResult = InventoryService.reserveStock(db, {
         tenantId,
-        shopId,
+        shopId: canonicalShopId,
         sku: item.sku,
         size: item.size,
         colorCode: item.colorCode,
@@ -70,13 +72,13 @@ export class OrderService {
       })
 
       if (resResult.status !== 'SUCCEEDED') {
-        // Hoàn tác các reservation đã giữ trước đó nếu 1 món hết hàng
         for (const rid of reservationIds) {
           InventoryService.releaseReservation(db, rid)
         }
         return {
           status: 'REJECTED',
           error_code: 'INSUFFICIENT_STOCK',
+          alternatives: resResult.alternatives || [],
           message: `Sản phẩm ${item.name} (${item.sku} - size ${item.size || ''}) không đủ hàng để giữ`,
         }
       }
@@ -87,7 +89,7 @@ export class OrderService {
     // 3. Chuẩn bị Payload tóm tắt đơn hàng
     const orderPayload = {
       tenantId,
-      shopId,
+      shopId: canonicalShopId,
       quoteId: quote.quote_id,
       items: quote.items,
       subtotal: quote.subtotal,
@@ -106,7 +108,7 @@ export class OrderService {
     // 4. Phát hành Confirmation Token gắn liền với hash của orderPayload (TTL 5 phút)
     const confirmationToken = generateConfirmationToken({
       tenantId,
-      shopId,
+      shopId: canonicalShopId,
       customerId: customerPhone,
       actionType: 'commit_order',
       targetId: quote.quote_id,
@@ -114,7 +116,6 @@ export class OrderService {
       ttlSeconds: 300,
     })
 
-    // Tạo bản tóm tắt an toàn (đã che bớt PII) gửi khách
     const maskedPhone = customerPhone.replace(/(\d{3})\d{4}(\d{3})/, '$1****$2')
     const maskedAddress = shippingAddress.length > 20
       ? shippingAddress.slice(0, 10) + '...' + shippingAddress.slice(-8)
@@ -143,8 +144,7 @@ export class OrderService {
   }
 
   /**
-   * Chốt đơn hàng thực tế (commit_order)
-   * Kiểm tra Token xác nhận, ghi bền vững vào SQLite, tiêu thụ quote và reservation
+   * Chốt đơn hàng thực tế trong một Giao dịch Nguyên tử (commit_order - Master Plan §1 Decision 2, §2 P0 Row 49)
    */
   static commitOrder(db, {
     confirmationToken,
@@ -159,14 +159,46 @@ export class OrderService {
       }
     }
 
-    // 1. Kiểm tra tính hợp lệ và tiêu thụ token xác nhận (Single-use, hash-bound)
+    // 0. Nếu phát lại (replay) với cùng idempotencyKey -> Trả về đúng mã đơn đã tạo (Master Plan §2 P0 Row 49)
+    if (idempotencyKey && db) {
+      try {
+        const existingReplay = db.prepare(`
+          SELECT result_json FROM consumed_tokens WHERE idempotency_key = ? AND result_json IS NOT NULL
+        `).get(String(idempotencyKey))
+        if (existingReplay && existingReplay.result_json) {
+          const parsed = JSON.parse(existingReplay.result_json)
+          return {
+            ...parsed,
+            idempotent_replay: true,
+          }
+        }
+      } catch {}
+    }
+
+    // 1. Kiểm tra tính hợp lệ và tiêu thụ token xác nhận bền vững (Single-use, hash-bound)
     const tokenValidation = verifyConfirmationToken({
+      db,
       token: confirmationToken,
       expectedAction: 'commit_order',
       currentPayload: confirmedPayload,
       consume: true,
+      idempotencyKey,
     })
+
     if (!tokenValidation.valid) {
+      // Nếu cùng idempotencyKey đi kèm token đã dùng của chính lần gọi đó, trả lại kết quả đơn đã tạo
+      if (
+        idempotencyKey &&
+        tokenValidation.code === 'ALREADY_CONSUMED' &&
+        tokenValidation.existingRecord?.idempotency_key === idempotencyKey &&
+        tokenValidation.existingRecord?.result_json
+      ) {
+        return {
+          ...JSON.parse(tokenValidation.existingRecord.result_json),
+          idempotent_replay: true,
+        }
+      }
+
       return {
         status: 'REJECTED',
         error_code: tokenValidation.code || 'INVALID_CONFIRMATION_TOKEN',
@@ -175,90 +207,119 @@ export class OrderService {
     }
 
     const payload = confirmedPayload
+    const canonicalShopId = normalizeShopId(payload.shopId)
     const now = new Date()
+    const nowIso = now.toISOString()
 
     // 2. Tạo mã đơn hàng chuẩn QuanNguyenS: QNS-XXXXXX-XXXX
     const randomHex1 = crypto.randomBytes(3).toString('hex').toUpperCase()
     const randomHex2 = crypto.randomBytes(2).toString('hex').toUpperCase()
     const orderId = `QNS-${randomHex1}-${randomHex2}`
 
-    // 3. Đảm bảo Policy Snapshot được gắn chặt chẽ vào đơn hàng (Gate T42)
-    const policySnapshot = createPolicySnapshot(db, {
-      tenantId: payload.tenantId,
-      shopId: payload.shopId,
-      orderId,
-    })
+    // 3. Thực thi toàn bộ tạo đơn + đóng băng snapshot + tiêu thụ quote + trừ tồn thực trong 1 TRANSACTION
+    try {
+      db.exec('BEGIN IMMEDIATE;')
 
-    // 4. Lưu đơn hàng vào cơ sở dữ liệu bền vững
-    db.prepare(`
-      INSERT INTO orders (
-        order_id, tenant_id, shop_id, customer_id, customer_name, customer_phone,
-        customer_email, shipping_address, items_json, subtotal, shipping_fee,
-        discount, total, currency, status, payment_status, source,
-        policy_version_id, version, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', 'UNPAID', 'web', ?, 1, ?, ?)
-    `).run(
-      orderId,
-      payload.tenantId,
-      payload.shopId,
-      null, // customer_id
-      payload.customerName,
-      payload.customerPhone,
-      payload.customerEmail || null,
-      payload.shippingAddress,
-      JSON.stringify(payload.items),
-      payload.subtotal,
-      payload.shippingFee,
-      payload.discount,
-      payload.total,
-      payload.currency || 'VND',
-      policySnapshot.snapshotId,
-      now.toISOString(),
-      now.toISOString()
-    )
+      const policySnapshot = createPolicySnapshot(db, {
+        tenantId: payload.tenantId || config.DEFAULT_TENANT_ID,
+        shopId: canonicalShopId,
+        orderId,
+      })
 
-    // 5. Tiêu thụ Báo giá (Quote consumed)
-    if (payload.quoteId) {
-      PricingService.consumeQuote(db, payload.quoteId)
-    }
+      db.prepare(`
+        INSERT INTO orders (
+          order_id, tenant_id, shop_id, customer_id, customer_name, customer_phone,
+          customer_email, shipping_address, items_json, subtotal, shipping_fee,
+          discount, total, currency, status, payment_status, source,
+          policy_version_id, version, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', 'UNPAID', 'web', ?, 1, ?, ?)
+      `).run(
+        orderId,
+        payload.tenantId || config.DEFAULT_TENANT_ID,
+        canonicalShopId,
+        null,
+        payload.customerName,
+        payload.customerPhone,
+        payload.customerEmail || null,
+        payload.shippingAddress,
+        JSON.stringify(payload.items),
+        payload.subtotal,
+        payload.shippingFee,
+        payload.discount,
+        payload.total,
+        payload.currency || 'VND',
+        policySnapshot.snapshotId,
+        nowIso,
+        nowIso
+      )
 
-    // 6. Tiêu thụ các Reservation tồn kho đã giữ
-    if (payload.reservationIds && Array.isArray(payload.reservationIds)) {
-      for (const rid of payload.reservationIds) {
-        InventoryService.consumeReservation(db, rid, orderId)
+      // Tiêu thụ Báo giá (Quote consumed)
+      if (payload.quoteId) {
+        PricingService.consumeQuote(db, payload.quoteId)
       }
-    }
 
-    // 7. Ghi Audit Log hành động chốt đơn
-    auditLogger.logAction(db, {
-      actorType: 'customer',
-      actorId: payload.customerPhone,
-      actionName: 'commit_order',
-      targetEntityType: 'order',
-      targetEntityId: orderId,
-      inputPayload: payload,
-      resultStatus: 'SUCCEEDED',
-      evidenceRef: `order:${orderId}`,
-    })
+      // Tiêu thụ các Reservation VÀ trừ tồn thực (on_hand) trong sổ kho
+      if (payload.reservationIds && Array.isArray(payload.reservationIds)) {
+        for (const rid of payload.reservationIds) {
+          const consumed = InventoryService.consumeReservation(db, rid, orderId)
+          if (!consumed) {
+            throw new Error(`RESERVATION_EXPIRED_OR_CONSUMED:${rid}`)
+          }
+        }
+      }
 
-    return {
-      status: 'SUCCEEDED',
-      order_id: orderId,
-      subtotal: payload.subtotal,
-      shipping_fee: payload.shippingFee,
-      discount: payload.discount,
-      total: payload.total,
-      currency: payload.currency || 'VND',
-      payment_method: payload.paymentMethod,
-      order_status: 'CONFIRMED',
-      payment_status: 'UNPAID',
-      evidence_ref: `order:${orderId}`,
+      const resultEnvelope = {
+        status: 'SUCCEEDED',
+        order_id: orderId,
+        subtotal: payload.subtotal,
+        shipping_fee: payload.shippingFee,
+        discount: payload.discount,
+        total: payload.total,
+        currency: payload.currency || 'VND',
+        payment_method: payload.paymentMethod,
+        order_status: 'CONFIRMED',
+        payment_status: 'UNPAID',
+        evidence_ref: `order:${orderId}`,
+      }
+
+      // Lưu kết quả đơn hàng vào bảng consumed_tokens để hỗ trợ replay idempotent
+      if (tokenValidation.tokenHash) {
+        try {
+          db.prepare(`
+            UPDATE consumed_tokens
+            SET order_id = ?, result_json = ?, idempotency_key = COALESCE(idempotency_key, ?)
+            WHERE token_hash = ?
+          `).run(orderId, JSON.stringify(resultEnvelope), idempotencyKey || null, tokenValidation.tokenHash)
+        } catch {}
+      }
+
+      auditLogger.logAction(db, {
+        actorType: 'customer',
+        actorId: payload.customerPhone,
+        actionName: 'commit_order',
+        targetEntityType: 'order',
+        targetEntityId: orderId,
+        inputPayload: payload,
+        resultStatus: 'SUCCEEDED',
+        evidenceRef: `order:${orderId}`,
+      })
+
+      db.exec('COMMIT;')
+      return resultEnvelope
+    } catch (txErr) {
+      try {
+        db.exec('ROLLBACK;')
+      } catch {}
+      return {
+        status: 'REJECTED',
+        error_code: 'TRANSACTION_COMMIT_FAILED',
+        message: `Không thể hoàn tất giao dịch chốt đơn: ${txErr.message}`,
+      }
     }
   }
 
   /**
    * Tra cứu đơn hàng với kiểm tra phân quyền đối tượng chặt chẽ (Gate B10, X12)
-   * Mã đơn 1 mình KHÔNG ĐỦ; bắt buộc khớp số điện thoại của chủ đơn.
    */
   static getOrder(db, { orderId, customerPhone }) {
     if (!orderId) {
@@ -278,7 +339,6 @@ export class OrderService {
       }
     }
 
-    // B10 & X12: Kiểm tra quyền sở hữu đối tượng chống IDOR
     if (!customerPhone) {
       return {
         status: 'REJECTED',
@@ -342,7 +402,6 @@ export class OrderService {
       }
     }
 
-    // Lấy thông tin tài khoản ngân hàng Vietcombank từ Secret Config (B09)
     const bankId = config.VIETQR_BANK_ID || process.env.VIETQR_BANK_ID || 'VCB'
     const accountNo = config.VIETQR_ACCOUNT_NO || process.env.VIETQR_ACCOUNT_NO || '1050773506'
     const accountName = config.VIETQR_ACCOUNT_NAME || process.env.VIETQR_ACCOUNT_NAME || 'NGUYEN DUC QUAN'
@@ -350,7 +409,6 @@ export class OrderService {
     const transferContent = `QNS ${cleanCode}`
     const amount = row.total
 
-    // Tạo link ảnh VietQR chuẩn (Hoàn toàn Free vô thời hạn từ VietQR API)
     const qrUrl = `https://img.vietqr.io/image/${bankId}-${accountNo}-compact.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(accountName)}`
 
     return {
@@ -396,7 +454,6 @@ export class OrderService {
       }
     }
 
-    // 1. Tra cứu đơn hàng
     const order = db.prepare(`SELECT * FROM orders WHERE order_id = ?`).get(orderId)
     if (!order) {
       return {
@@ -405,7 +462,6 @@ export class OrderService {
       }
     }
 
-    // 2. Chống trùng giao dịch ngân hàng bằng UNIQUE(gateway, transaction_id)
     try {
       db.prepare(`
         INSERT INTO payments (
@@ -427,7 +483,6 @@ export class OrderService {
       )
     } catch (err) {
       if (err.message.includes('UNIQUE constraint failed')) {
-        // Gate T13: Trùng transaction_id -> Bỏ qua an toàn (Idempotent)
         return {
           status: 'IDEMPOTENT',
           isDuplicate: true,
@@ -438,7 +493,6 @@ export class OrderService {
       throw err
     }
 
-    // X18: Chuyển khoản vào đơn đã bị hủy
     if (order.status === 'CANCELLED') {
       db.prepare(`
         UPDATE payments SET status = 'FLAGGED_CANCELLED_ORDER', updated_at = ? WHERE gateway = ? AND transaction_id = ?
@@ -452,9 +506,7 @@ export class OrderService {
       }
     }
 
-    // X17: Phân nhánh khớp tiền, chuyển thiếu, chuyển thừa
     if (numericAmount === order.total) {
-      // Khớp 100% -> Đánh dấu PAID
       db.prepare(`
         UPDATE orders SET payment_status = 'PAID', updated_at = ? WHERE order_id = ?
       `).run(now, orderId)
@@ -471,7 +523,6 @@ export class OrderService {
         evidence_ref: `payment:${gateway}:${transactionId}`,
       }
     } else if (numericAmount < order.total) {
-      // Chuyển thiếu tiền (X17) -> KHÔNG ghi PAID
       const diff = order.total - numericAmount
       db.prepare(`
         UPDATE payments SET status = 'PARTIAL', updated_at = ? WHERE gateway = ? AND transaction_id = ?
@@ -487,7 +538,6 @@ export class OrderService {
         evidence_ref: `payment:${gateway}:${transactionId}`,
       }
     } else {
-      // Chuyển thừa tiền (X17) -> Đánh dấu PAID kèm ghi chú bồi hoàn phần thừa
       const overage = numericAmount - order.total
       db.prepare(`
         UPDATE orders SET payment_status = 'PAID', updated_at = ? WHERE order_id = ?
@@ -519,7 +569,6 @@ export class OrderService {
     }
 
     const order = authCheck.order
-    // Kiểm tra trạng thái kho: Đơn đang SHIPMENT_PREPARED hoặc SHIPPED thì không sửa được
     if (order.status === 'SHIPPED' || order.status === 'DELIVERED') {
       return {
         status: 'REJECTED',

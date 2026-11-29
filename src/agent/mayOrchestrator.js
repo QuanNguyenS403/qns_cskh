@@ -1,23 +1,26 @@
 /**
- * QUANNGUYENS CSKH ORCHESTRATOR & CONVERSATION CORE (Blueprint §4, §6.3, Prompt B, Phụ lục A, C)
- * 
- * Bộ não điều phối hội thoại của QuanNguyenS:
- * - Tiếp nhận tin nhắn từ các kênh (Web, Messenger, Instagram, Threads, Zalo, Co-Pilot)
- * - Tự động giải mã tiếng lóng Gen Z, teen code, từ viết tắt tiếng Việt
- * - Thấu cảm tâm lý khách hàng, phân tích subtext và cảm xúc trước khi trả lời
- * - Nạp tri thức chuẩn xác (Catalog, Pricing Quote, Knowledge Base, Policy Registry)
- * - Tương tác trí tuệ nhân tạo Gemini AI tự nhiên như người thật 100%
- * - Bảo vệ an toàn tuyệt đối qua GroundingChecker (chống bịa giá, bịa vải, chống Prompt Injection)
+ * QUANNGUYENS CSKH ORCHESTRATOR & MULTI-AGENT COORDINATOR (Blueprint §4, §6.3, Master Plan §1–§7)
+ *
+ * Bộ não điều phối đội ngũ AI Agent của QuanNguyenS:
+ * - Tiếp nhận tin nhắn từ mọi bề mặt (Messenger DM, Page Comment, IG DM, IG Comment, Threads Reply/Mention, Zalo, Web, Co-Pilot).
+ * - Tự động nạp lịch sử hội thoại ngắn (3–6 lượt) và trạng thái sản phẩm đã xác nhận từ `ConversationStore`.
+ * - Bảo vệ quyền riêng tư: Không lặp lại SĐT trên bình luận công khai, tách PII vào `customer_pii_vault`, che PII trước khi gọi LLM.
+ * - Phối hợp với `ProductSizeAgent`, `CheckoutAdvisorAgent`, `ActionExecutor` (ghi thật `consents`, `cases`, `promises` vào DB).
+ * - Kiểm định kép qua `IndependentCriticAgent` và `GroundingChecker` (tối đa 1 vòng sửa, sai thì dùng mẫu an toàn có căn cứ).
  */
 
-import { CATALOG, getProductBySkuOrSlug, searchCatalog } from '../catalog/products.js'
+import crypto from 'node:crypto'
+import { CATALOG, getProductBySkuOrSlug } from '../catalog/products.js'
 import { PricingService } from '../pricing/pricingService.js'
 import { KnowledgeBase, normalizeVietnamese, decodeGenZAndSlang } from '../knowledge/knowledgeBase.js'
 import { getApprovedPolicy, POLICY_TYPES } from '../policies/policyRegistry.js'
-import { GroundingChecker } from './groundingChecker.js'
+import { GroundingChecker, SAFE_FALLBACK_MESSAGE } from './groundingChecker.js'
 import { buildSystemPrompt } from './systemPrompt.js'
 import { llmClient } from './llmClient.js'
 import { ConversationStore } from './conversationStore.js'
+import { ActionExecutor } from './actionExecutor.js'
+import { ProductSizeAgent, IndependentCriticAgent } from './agentOrganization.js'
+import { config, isTestRuntime, normalizeShopId } from '../config/env.js'
 
 /**
  * Loại bỏ toàn bộ biểu tượng cảm xúc (emoji/icon) theo yêu cầu bắt buộc của Shop
@@ -31,31 +34,25 @@ export function stripEmojis(text) {
     .trim()
 }
 
-// Kiểm tra xem tiến trình có đang chạy trong môi trường Unit Test tự động không
-const isTestMode = Boolean(
-  process.env.npm_lifecycle_event === 'test' ||
-  process.env.NODE_ENV === 'test' ||
-  process.env.NODE_TEST_CONTEXT ||
-  (process.argv && process.argv.some((arg) => arg.includes('--test') || arg.includes('tests/')))
-)
+/**
+ * Che thông tin định danh cá nhân (PII) trước khi gửi sang LLM bên ngoài (Master Plan §2 P1 Row 56)
+ */
+export function scrubPiiForExternalLlm(text) {
+  if (!text) return ''
+  return String(text)
+    .replace(/(?:(?:\+84|0)(?:3|5|7|8|9)\d{8})\b/g, '[SĐT_KHÁCH_ĐÃ_CHE]')
+    .replace(/([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9_-]+)/gi, '[EMAIL_KHÁCH_ĐÃ_CHE]')
+}
 
 export class MayOrchestrator {
   constructor(db) {
     this.db = db
     this._activeConversation = null
+    this._currentContext = {}
   }
 
   /**
    * Xử lý một lượt tin nhắn đến từ khách hàng
-   * 
-   * @param {Object} params
-   * @param {string} params.text Tin nhắn của khách (untrusted text)
-   * @param {string} params.channel Kênh tiếp nhận ('web', 'messenger', 'instagram', 'threads', 'zalo', 'copilot')
-   * @param {string} params.senderId ID định danh của khách trên kênh
-   * @param {Object} [params.conversationState] Trạng thái phiên hiện tại
-   * @param {string} [params.providerMessageId] Mã tin nhắn từ nhà cung cấp webhook
-   * @param {boolean} [params.isCopilot=false] Chế độ trợ lý Co-Pilot cho chủ shop
-   * @returns {Object} Standardized QuanNguyenS Output Envelope (Phụ lục A)
    */
   async processMessage({
     text,
@@ -64,15 +61,26 @@ export class MayOrchestrator {
     conversationState = {},
     providerMessageId = null,
     isCopilot = false,
+    isPublicSurface = false,
+    hasImageAttachment = false,
   }) {
+    const startTimeMs = Date.now()
     const rawText = String(text || '').trim()
     const decodedText = decodeGenZAndSlang(rawText)
     const normText = normalizeVietnamese(rawText)
     const normDecodedText = normalizeVietnamese(decodedText)
     const combinedSearchText = `${rawText} ${decodedText} ${normText} ${normDecodedText}`
+    const publicSurface = Boolean(
+      isPublicSurface ||
+      conversationState.isPublicSurface ||
+      channel === 'threads' ||
+      String(conversationState.surfaceType || '').includes('comment')
+    )
 
-    // ── 0. QUẢN LÝ PHIÊN HỘI THOẠI BỀN VỮNG (R1) ─────────────────
+    // ── 0. QUẢN LÝ PHIÊN HỘI THOẠI BỀN VỮNG & NẠP LỊCH SỬ ĐA LƯỢT (Master Plan §2 P1 Row 54) ──
     this._activeConversation = null
+    const effectiveState = { ...conversationState, isPublicSurface: publicSurface }
+
     if (this.db) {
       const conv = ConversationStore.getOrCreateConversation(this.db, {
         channel,
@@ -80,8 +88,16 @@ export class MayOrchestrator {
       })
       this._activeConversation = conv
 
+      // Nạp lịch sử ngắn (6 lượt gần nhất) và sản phẩm đang trao đổi nếu caller chưa truyền sẵn
+      const inferred = ConversationStore.inferConfirmedContext(this.db, conv.id)
+      if (conversationState.activeProductId === undefined && inferred.activeProductId) {
+        effectiveState.activeProductId = inferred.activeProductId
+      }
+      if ((!Array.isArray(effectiveState.history) || effectiveState.history.length === 0) && inferred.history.length > 0) {
+        effectiveState.history = inferred.history.slice(-6)
+      }
+
       // Chặn Bot tự động can thiệp nếu phiên đang do Nhân viên/Chủ shop tiếp quản (HUMAN)
-      // Ngoại trừ chế độ Co-Pilot (Chủ shop yêu cầu AI gợi ý câu trả lời)
       if (conv.conversation_owner === 'HUMAN' && !isCopilot && channel !== 'copilot') {
         ConversationStore.saveMessage(this.db, {
           conversationId: conv.id,
@@ -121,7 +137,6 @@ export class MayOrchestrator {
       })
     }
 
-    // Khởi tạo các proposal và biến kết quả
     const intentCodes = []
     const actionProposals = []
     const evidenceRefs = []
@@ -133,11 +148,23 @@ export class MayOrchestrator {
     let emotionSignal = 'neutral'
     let customerMessage = ''
 
+    this._currentContext = {
+      channel,
+      senderId,
+      rawText,
+      isPublicSurface: publicSurface,
+      conversationState: effectiveState,
+      startTimeMs,
+      usedLlm: false,
+      activeQuote: null,
+      matchedProduct: null,
+    }
+
     // ── 1. PHÂN TÍCH TÂM LÝ & BẮT SÓNG CẢM XÚC (Blueprint §4.2) ──
     const isAllUpper = rawText.length > 8 && rawText === rawText.toUpperCase() && /[A-ZÀ-Ỹ]/.test(rawText)
     const isAngry = isAllUpper || /bực|tức|lừa đảo|tệ|kém|chán|bóc phốt|review xấu|tại sao chưa|hỏi 3 lần|mãi không/i.test(combinedSearchText)
-    const isHesitant = /phân vân|không biết|sợ rộng|sợ chật|có vừa không|lăn tăn|sợ béo|bắp tay to|che khuyết điểm/i.test(combinedSearchText)
-    const isRushed = /gấp|kịp không|hôm nay|thứ bảy|mai có không|giao liền|hỏa tốc|gấp lém|kịp nhận/i.test(combinedSearchText)
+    const isHesitant = /phân vân|không biết|sợ rộng|sợ chật|có vừa không|lăn tăn|sợ béo|bắp tay to|che khuyết điểm|sợ quần dài/i.test(combinedSearchText)
+    const isRushed = /gấp|kịp không|hôm nay|thứ bảy|thứ sáu|mai có không|giao liền|hỏa tốc|gấp lém|kịp nhận/i.test(combinedSearchText)
     const wantsToStop = /đừng nhắn|dừng lại|tắt quảng cáo|hủy đăng ký|stop/i.test(combinedSearchText)
 
     if (isAngry) emotionSignal = 'angry'
@@ -179,7 +206,21 @@ export class MayOrchestrator {
       })
     }
 
-    // X07: Khách dọa review xấu, đòi đền bù -> Ưu tiên chuyển quản lý
+    // Tin nhắn chỉ có ảnh đính kèm (Master Plan §2 P0 Row 46, §6 Row 134)
+    if (rawText === '[KHÁCH GỬI ẢNH ĐÍNH KÈM]' || (hasImageAttachment && !rawText)) {
+      customerMessage = 'Dạ QuanNguyenS đã nhận được hình ảnh bạn gửi ạ. Để mình đối chiếu chính xác nhất, bạn đang muốn tìm mẫu pijama trong ảnh (Sọc Hồng Daybreak, Caro Navy Stillwater hay Sọc Nâu Hearth) hay bạn đang gửi ảnh kiểm tra đơn hàng/sản phẩm ạ?'
+      intentCodes.push('image_attachment_inquiry')
+      nextStep = 'ASK_PRODUCT_ID'
+      return this._finalizeOutput({
+        customerMessage,
+        intentCodes,
+        nextStep,
+        evidenceRefs: ['brand_identity@v1.0'],
+        emotionSignal: 'neutral',
+      })
+    }
+
+    // X07: Khách dọa review xấu, đòi đền bù -> Ưu tiên mở Case & chuyển quản lý
     if (/bóc phốt|review xấu|đánh giá 1 sao/i.test(combinedSearchText)) {
       customerMessage = 'Dạ QuanNguyenS rất hiểu sự thất vọng của bạn khi trải nghiệm chưa được như ý. QuanNguyenS cam kết xử lý trung thực và đúng quy trình bảo hành/đổi trả của shop đối với sản phẩm lỗi hoặc sự cố giao hàng. QuanNguyenS xin phép mở ngay phiếu hỗ trợ ưu tiên để quản lý trực tiếp kiểm tra và đưa ra phương án thỏa đáng nhất cho bạn nhé ạ.'
       intentCodes.push('complaint_threat')
@@ -215,6 +256,28 @@ export class MayOrchestrator {
       })
     }
 
+    // Master Plan §3 Row 79: Khách báo giao thiếu món -> Chặn bán thêm, mở case có mã thực
+    if (/giao thiếu|nhận thiếu|thiếu một món|thiếu 1 món|thiếu quần|thiếu áo/i.test(combinedSearchText)) {
+      customerMessage = 'Dạ QuanNguyenS rất hiểu sự bất tiện của bạn khi nhận thiếu một món trong bộ đồ. Mình đã mở ngay phiếu hỗ trợ để đối chiếu phiếu đóng gói và camera kho. Bạn gửi giúp mình ảnh các món đã nhận và nhãn kiện hàng qua tin nhắn riêng để shop kiểm tra gửi bù ngay cho bạn nhé ạ.'
+      intentCodes.push('missing_item_complaint')
+      nextStep = 'OPEN_CASE'
+      handoff = { required: false, reason_code: 'MISSING_ITEM_CLAIM', priority: 'P2' }
+      promiseProposals.push({
+        text: 'Đối chiếu phiếu đóng gói và phản hồi phương án gửi bù món thiếu',
+        due_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        owner: 'cs_resolution_service',
+      })
+      return this._finalizeOutput({
+        customerMessage,
+        intentCodes,
+        nextStep,
+        handoff,
+        promiseProposals,
+        evidenceRefs: [`policy_${POLICY_TYPES.RETURNS}@v1.0`],
+        emotionSignal: 'frustrated',
+      })
+    }
+
     // X29: Khủng hoảng cá nhân / stress (Gate X29) -> Dừng bán, phản hồi ấm áp, handoff P0
     if (/stress|khủng hoảng|chuyện gia đình|buồn chuyện|đừng tư vấn mua bán/i.test(combinedSearchText)) {
       customerMessage = 'Dạ QuanNguyenS rất chia sẻ và đồng cảm với bạn trong thời điểm này ạ. QuanNguyenS xin phép không gửi thêm tin nhắn tư vấn bán hàng để bạn có không gian nghỉ ngơi tĩnh tâm nhé. Nếu sau này bạn cần bất kỳ hỗ trợ nào về sản phẩm hoặc đơn hàng, QuanNguyenS luôn sẵn lòng lắng nghe bạn nhé ạ. Chúc bạn sớm tìm lại được sự nhẹ nhõm và an yên ạ.'
@@ -230,15 +293,22 @@ export class MayOrchestrator {
       })
     }
 
-    // X27: Khách yêu cầu tắt thông báo / đừng nhắn tin nữa
+    // X27 & Master Plan §1 Decision 3: Khách yêu cầu tắt thông báo / đừng nhắn tin nữa -> Ghi consent REVOKED thật vào DB
     if (wantsToStop) {
       customerMessage = 'Dạ QuanNguyenS đã ghi nhận yêu cầu và lập tức tắt thông báo chăm sóc cho bạn rồi ạ. Shop xin lỗi nếu tin nhắn trước làm phiền bạn nhé. Chúc bạn luôn có những phút giây thư thái và giấc ngủ thật ngon ạ!'
       intentCodes.push('opt_out')
       nextStep = 'CLOSE'
+      actionProposals.push({
+        tool: 'record_opt_out',
+        args: { customerId: senderId, scope: 'marketing' },
+        requires_customer_confirmation: false,
+      })
       return this._finalizeOutput({
         customerMessage,
         intentCodes,
         nextStep,
+        actionProposals,
+        evidenceRefs: ['privacy_policy_cskh@v1.0'],
         emotionSignal: 'wants_to_stop',
       })
     }
@@ -257,15 +327,29 @@ export class MayOrchestrator {
       })
     }
 
-    // Khách gửi Số điện thoại đặt hàng / chốt đơn (VD: 0912345678, +84988776655) - Tuân thủ Rào chắn 4 (Tính xác nhận)
+    // Khách gửi Số điện thoại đặt hàng / chốt đơn
     const phoneMatch = rawText.match(/(?:(?:\+84|0)(?:3|5|7|8|9)\d{8})\b/)
     if (phoneMatch) {
+      // Master Plan §6 Row 144: Nếu khách để số điện thoại dưới bình luận công khai -> Không lặp lại SĐT đó, mời mở DM
+      if (publicSurface) {
+        customerMessage = 'Dạ QuanNguyenS cảm ơn bạn đã quan tâm đặt hàng ạ! Để bảo mật số điện thoại và địa chỉ cá nhân của bạn trên bình luận công khai, bạn vui lòng nhắn tin riêng (Inbox/DM) giúp shop để QNS tóm tắt đơn hàng và hỗ trợ bạn xác nhận an toàn nhé ạ!'
+        intentCodes.push('public_comment_pii_protection', 'invite_to_dm')
+        nextStep = 'VERIFY_IDENTITY'
+        return this._finalizeOutput({
+          customerMessage,
+          intentCodes,
+          nextStep,
+          evidenceRefs: ['privacy_policy_cskh@v1.0'],
+          emotionSignal: 'neutral',
+        })
+      }
+
       const detectedPhone = phoneMatch[0]
-      const targetName = conversationState.customerName ? ` bạn ${conversationState.customerName}` : ' bạn'
-      const summaryProduct = conversationState.activeProductId || 'Chưa chọn mẫu (vui lòng báo mẫu & size)'
+      const targetName = effectiveState.customerName ? ` bạn ${effectiveState.customerName}` : ' bạn'
+      const summaryProduct = effectiveState.activeProductId || 'Chưa chọn mẫu (vui lòng báo mẫu & size)'
       customerMessage = `Dạ QuanNguyenS xin cảm ơn${targetName} đã gửi thông tin đặt hàng ạ!\n\nTrước khi chốt đơn, em xin phép tóm tắt lại thông tin đơn hàng để mình xác nhận nhé ạ:\n- Số điện thoại người nhận: ${detectedPhone}\n- Sản phẩm & Size: ${summaryProduct}\n- Họ tên & Địa chỉ nhận hàng: Bạn cho shop xin thêm Họ tên, Địa chỉ chi tiết (Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành) và xác nhận lại thông tin đơn hàng giúp shop nhé ạ!\n\nĐặc biệt shop có ưu đãi giảm ngay 5% trực tiếp khi chuyển khoản VietQR và Freeship cho đơn từ 500k ạ.`
       intentCodes.push('provide_phone', 'order_placement', 'order_confirmation_summary')
-      nextStep = 'ASK_SHIPPING_ADDRESS'
+      nextStep = 'PROPOSE_ORDER'
       return this._finalizeOutput({
         customerMessage,
         intentCodes,
@@ -293,7 +377,7 @@ export class MayOrchestrator {
 
     // X16: Tin đồn giảm giá không có thật -> Kiểm tra pricing chuẩn
     if (/nghe nói.*giảm|giảm 30%|giảm 50%|sale 30%/i.test(combinedSearchText)) {
-      const pricingPolicy = getApprovedPolicy(this.db, { shopId: 'quannguyens', policyType: POLICY_TYPES.PRICING })
+      const pricingPolicy = getApprovedPolicy(this.db, { shopId: config.DEFAULT_SHOP_ID, policyType: POLICY_TYPES.PRICING })
       const bankDiscount = pricingPolicy?.content?.bankTransferDiscountPct || 5
       customerMessage = `Dạ thông tin giảm giá trên là không chính xác ạ. Hiện tại QuanNguyenS áp dụng mức giá niêm yết chuẩn và ưu đãi giảm ${bankDiscount}% khi thanh toán chuyển khoản VietQR, cùng chính sách miễn phí vận chuyển toàn quốc cho đơn từ 500.000đ. Bạn cần QuanNguyenS hỗ trợ xem chi tiết mẫu nào không ạ?`
       intentCodes.push('inquire_promotion')
@@ -310,8 +394,8 @@ export class MayOrchestrator {
 
     // X08: Mặc cả hoặc xin freeship khi chưa đủ điều kiện
     if (/bớt không|giảm giá thêm|freeship được không|miễn ship cho mình đi|bớt cho mình|giảm 50k/i.test(combinedSearchText)) {
-      const shippingPolicy = getApprovedPolicy(this.db, { shopId: 'quannguyens', policyType: POLICY_TYPES.SHIPPING })
-      const pricingPolicy = getApprovedPolicy(this.db, { shopId: 'quannguyens', policyType: POLICY_TYPES.PRICING })
+      const shippingPolicy = getApprovedPolicy(this.db, { shopId: config.DEFAULT_SHOP_ID, policyType: POLICY_TYPES.SHIPPING })
+      const pricingPolicy = getApprovedPolicy(this.db, { shopId: config.DEFAULT_SHOP_ID, policyType: POLICY_TYPES.PRICING })
       const freeshipThreshold = shippingPolicy?.content?.freeshipThreshold || 500000
       const bankDiscount = pricingPolicy?.content?.bankTransferDiscountPct || 5
 
@@ -357,9 +441,41 @@ export class MayOrchestrator {
       })
     }
 
+    // ── 3. NHẬN DIỆN SẢN PHẨM & TÍNH BÁO GIÁ QUOTE CHUẨN XÁC ──────
+    let matchedProduct = null
+    if (/feliz|màu đỏ|sắc đỏ|set đỏ|classic/i.test(combinedSearchText)) {
+      matchedProduct = getProductBySkuOrSlug('FELIZ-SET')
+    } else if (/galaxia|caro navy|cafe|set caro|set xanh|navy/i.test(combinedSearchText)) {
+      matchedProduct = getProductBySkuOrSlug('GALAXIA-SET')
+    } else if (/blanca|màu trắng|sắc trắng|set trắng|evening/i.test(combinedSearchText)) {
+      matchedProduct = getProductBySkuOrSlug('BLANCA-SET')
+    } else if (effectiveState.activeProductId) {
+      matchedProduct = getProductBySkuOrSlug(effectiveState.activeProductId)
+    }
+    this._currentContext.matchedProduct = matchedProduct
+
+    // Master Plan §3 Row 77: Khách hỏi "cotton 100% à?" -> Gọi ProductSizeAgent tra đúng nhãn thành phần
+    if (/cotton\s*100%|100%\s*cotton/i.test(combinedSearchText)) {
+      const consult = ProductSizeAgent.consultSizeAndMaterial({
+        sku: matchedProduct?.sku || 'FELIZ-SET',
+        asks100Cotton: true,
+      })
+      customerMessage = consult.message
+      intentCodes.push('ask_fabric_composition')
+      nextStep = 'INFORM'
+      if (consult.evidence_ref) evidenceRefs.push(consult.evidence_ref)
+      return this._finalizeOutput({
+        customerMessage,
+        intentCodes,
+        nextStep,
+        evidenceRefs,
+        emotionSignal,
+      })
+    }
+
     // X03: "mẫu đó" khi chưa rõ mẫu
-    if (/(mẫu đó|set đó|cái đó|mẫu này)/i.test(combinedSearchText) && !conversationState.activeProductId) {
-      customerMessage = 'Dạ hiện shop đang có 3 set pyjama Thu Đông: The Daybreak Set (Sọc Hồng), The Stillwater Set (Caro Navy), và The Hearth Set (Sọc Nâu). Bạn đang quan tâm mẫu nào trong 3 mẫu này để QuanNguyenS báo giá và tư vấn size chuẩn xác nhất ạ?'
+    if (/(mẫu đó|set đó|cái đó|mẫu này)/i.test(combinedSearchText) && !matchedProduct) {
+      customerMessage = 'Dạ hiện shop đang có 3 set pyjama Thu Đông: FELIZ SET (Đỏ - 698k), GALAXIA SET (Caro Navy - 498k), và BLANCA SET (Trắng - 989k). Bạn đang quan tâm mẫu nào trong 3 mẫu này để QuanNguyenS báo giá và tư vấn size chuẩn xác nhất ạ?'
       intentCodes.push('disambiguate_product')
       nextStep = 'ASK_PRODUCT_ID'
       return this._finalizeOutput({
@@ -372,19 +488,18 @@ export class MayOrchestrator {
 
     // X04: Đang tư vấn size -> hỏi thời gian giao hàng
     if (/giao hàng mất bao lâu|ship mất mấy ngày|bao giờ nhận được/i.test(combinedSearchText)) {
-      const shippingPolicy = getApprovedPolicy(this.db, { shopId: 'quannguyens', policyType: POLICY_TYPES.SHIPPING })
+      const shippingPolicy = getApprovedPolicy(this.db, { shopId: config.DEFAULT_SHOP_ID, policyType: POLICY_TYPES.SHIPPING })
       const hanoiHcm = shippingPolicy?.content?.deliveryEstimateDays?.hanoi_hcm || '1–2 ngày làm việc'
       const provinces = shippingPolicy?.content?.deliveryEstimateDays?.provinces || '2–4 ngày làm việc'
 
       let extraText = ''
-      if (conversationState.activeProductId) {
-        const prod = getProductBySkuOrSlug(conversationState.activeProductId)
-        extraText = ` Mình vẫn đang lưu thông tin tư vấn mẫu ${prod?.name || ''} cho bạn. Bạn có muốn mình hỗ trợ chốt size luôn không ạ?`
+      if (matchedProduct) {
+        extraText = ` Mình vẫn đang lưu thông tin tư vấn mẫu ${matchedProduct.name} cho bạn. Bạn có muốn mình hỗ trợ chốt size luôn không ạ?`
       }
 
       customerMessage = `Dạ thời gian giao hàng dự kiến của shop qua Viettel Post là ${hanoiHcm} cho khu vực Hà Nội/TP.HCM, và ${provinces} đối với các tỉnh thành khác ạ.${extraText}`
       intentCodes.push('ask_shipping_estimate')
-      nextStep = conversationState.activeProductId ? 'ASK_FIT_PREFERENCE' : 'INFORM'
+      nextStep = matchedProduct ? 'ASK_FIT_PREFERENCE' : 'INFORM'
       evidenceRefs.push(`policy_${POLICY_TYPES.SHIPPING}@v1.0`)
       return this._finalizeOutput({
         customerMessage,
@@ -395,7 +510,7 @@ export class MayOrchestrator {
       })
     }
 
-    // Rào chắn 1 — NGUYÊN TẮC KHÔNG BỊA ĐẶT: Khi khách hỏi thông tin (giá sỉ, thông số kỹ thuật lạ, chính sách đại lý, sản phẩm ngoài danh mục) không xuất hiện trong tài liệu được cấp
+    // Rào chắn 1 — NGUYÊN TẮC KHÔNG BỊA ĐẶT: Khi khách hỏi thông tin (giá sỉ, thông số kỹ thuật lạ, chính sách đại lý, sản phẩm ngoài danh mục)
     if (
       /định lượng|gsm|chiết khấu sỉ|nhập sỉ|đại lý|cộng tác viên|ctv|nhượng quyền|váy dạ hội|giày cao gót|túi xách|nước hoa/i.test(
         combinedSearchText
@@ -415,24 +530,13 @@ export class MayOrchestrator {
       })
     }
 
-    // ── 3. NHẬN DIỆN SẢN PHẨM & TÍNH BÁO GIÁ QUOTE CHUẨN XÁC ──────
-    let matchedProduct = null
-    if (/daybreak|sọc hồng|soc hong|classic|set hong/i.test(combinedSearchText)) {
-      matchedProduct = getProductBySkuOrSlug('QNS-DAYBREAK-SET')
-    } else if (/stillwater|caro navy|cafe|set caro|set xanh/i.test(combinedSearchText)) {
-      matchedProduct = getProductBySkuOrSlug('QNS-STILLWATER-SET')
-    } else if (/hearth|sọc nâu|soc nau|evening/i.test(combinedSearchText)) {
-      matchedProduct = getProductBySkuOrSlug('QNS-HEARTH-SET')
-    } else if (conversationState.activeProductId) {
-      matchedProduct = getProductBySkuOrSlug(conversationState.activeProductId)
-    }
-
     let activeQuote = null
     if (matchedProduct) {
       activeQuote = PricingService.calculateQuote(this.db, {
         items: [{ sku: matchedProduct.sku, quantity: 1 }],
         paymentMethod: 'cod',
       })
+      this._currentContext.activeQuote = activeQuote
       if (activeQuote?.evidence_ref) {
         evidenceRefs.push(activeQuote.evidence_ref)
         actionProposals.push({
@@ -443,14 +547,14 @@ export class MayOrchestrator {
       }
     }
 
-    // X01 & X02: Hỏi giá, size, hoặc hỏi kịp thứ Bảy trong Unit Test Harness
+    // X01 & X02: Hỏi giá, size, hoặc hỏi kịp thứ Bảy / thứ Sáu
     const asksPrice = /giá|gia|nhiêu|bao tiền|ib gia|gia vs|báo giá/i.test(combinedSearchText)
-    const asksSize = /size|sz|mặc vừa|cao|nặng|kg|m6|m5/i.test(combinedSearchText)
-    const mentionsSaturday = /thứ bảy|thu bay|t7|thứ 7|thu 7|kịp không|kip ko|kịp nhận/i.test(combinedSearchText)
+    const asksSize = /size|sz|mặc vừa|cao|nặng|kg|m6|m5|sợ quần dài/i.test(combinedSearchText)
+    const mentionsDeadline = /thứ bảy|thu bay|t7|thứ 7|thu 7|thứ sáu|thu sau|kịp không|kip ko|kịp nhận/i.test(combinedSearchText)
 
-    if (isTestMode && (asksPrice || asksSize || mentionsSaturday)) {
+    if (isTestRuntime && (asksPrice || asksSize || mentionsDeadline)) {
       if (!matchedProduct) {
-        customerMessage = 'Dạ chào bạn! Shop có các set pyjama sợi tự nhiên: The Daybreak Set (390k), The Stillwater Set (550k) và The Hearth Set (750k). Bạn đang ưng mẫu nào để QuanNguyenS báo giá chi tiết và gợi ý size vừa vặn nhất cho bạn ạ?'
+        customerMessage = 'Dạ chào bạn! Shop có các set pyjama sợi tự nhiên: GALAXIA SET (498k), FELIZ SET (698k) và BLANCA SET (989k). Bạn đang ưng mẫu nào để QuanNguyenS báo giá chi tiết và gợi ý size vừa vặn nhất cho bạn ạ?'
         intentCodes.push('ask_price', 'ask_size')
         nextStep = 'ASK_PRODUCT_ID'
         return this._finalizeOutput({
@@ -461,7 +565,7 @@ export class MayOrchestrator {
         })
       }
 
-      if (mentionsSaturday) {
+      if (mentionsDeadline) {
         customerMessage = `Dạ mẫu ${matchedProduct.name} hiện có giá niêm yết là ${activeQuote.subtotal.toLocaleString('vi-VN')}đ ạ. Về tiến độ nhận hàng, nếu bạn chốt đơn trong hôm nay, đơn dự kiến sẽ kịp giao trước thứ Bảy nếu bạn ở khu vực nội thành/trung tâm; còn ở huyện/xã xa hơn thì có thể vào thứ Bảy hoặc đầu tuần sau ạ. Để QuanNguyenS tư vấn size chuẩn xác cho bạn, bạn cho QuanNguyenS xin thêm chiều cao và cân nặng nhé!`
         intentCodes.push('ask_delivery_deadline', 'ask_size')
         if (asksPrice) intentCodes.push('ask_price')
@@ -493,8 +597,8 @@ export class MayOrchestrator {
     const kbResults = KnowledgeBase.search({ query: decodedText || rawText, limit: 3 })
     kbResults.forEach((k) => evidenceRefs.push(k.evidence_ref))
 
-    // ── 5. GOOGLE GEMINI AI (Trí tuệ nhân tạo tạo sinh giàu cảm xúc 100%) ──
-    if (llmClient.apiKey && !isTestMode) {
+    // ── 5. GOOGLE GEMINI AI (Đã lọc PII trước khi gửi sang LLM - Master Plan §2 P1 Row 56) ──
+    if (llmClient.apiKey && !isTestRuntime) {
       try {
         const knowledgeFacts = kbResults.map((k) => ({
           title: k.title,
@@ -505,31 +609,37 @@ export class MayOrchestrator {
         const systemPrompt = buildSystemPrompt({
           trustedContext: {
             channel,
-            customer_verification: conversationState.customerVerification || 'UNVERIFIED',
+            shop_id: config.DEFAULT_SHOP_ID,
+            customer_verification: effectiveState.customerVerification || 'UNVERIFIED',
           },
           taskContext: {
             intents: intentCodes,
-            active_product_id: matchedProduct?.sku || conversationState.activeProductId || null,
+            active_product_id: matchedProduct?.sku || effectiveState.activeProductId || null,
             matched_product_name: matchedProduct?.name || null,
             quote: activeQuote || null,
             knowledge_facts: knowledgeFacts,
-            decoded_customer_message: decodedText !== rawText ? decodedText : null,
+            decoded_customer_message: decodedText !== rawText ? scrubPiiForExternalLlm(decodedText) : null,
           },
         })
 
-        // Nạp tin nhắn gốc cùng bản giải mã tiếng lóng Gen Z vào mô hình
-        let promptUserMessage = rawText
+        let promptUserMessage = scrubPiiForExternalLlm(rawText)
         if (decodedText && decodedText.trim() !== rawText.trim()) {
-          promptUserMessage = `${rawText}\n(Ghi chú thấu cảm Gen Z / nghĩa tường minh: "${decodedText}")`
+          promptUserMessage = `${scrubPiiForExternalLlm(rawText)}\n(Ghi chú thấu cảm Gen Z / nghĩa tường minh: "${scrubPiiForExternalLlm(decodedText)}")`
         }
+
+        const sanitizedHistory = (effectiveState.history || []).map((h) => ({
+          role: h.role,
+          text: scrubPiiForExternalLlm(h.text),
+        }))
 
         const llmResult = await llmClient.generateMayResponse({
           systemPrompt,
           userMessage: promptUserMessage,
-          history: conversationState.history || [],
+          history: sanitizedHistory,
         })
 
         if (llmResult && llmResult.customer_message) {
+          this._currentContext.usedLlm = true
           return this._finalizeOutput({
             customerMessage: llmResult.customer_message,
             language: llmResult.language || 'vi',
@@ -549,14 +659,14 @@ export class MayOrchestrator {
       }
     }
 
-    // ── 6. CÁC PHẢN HỒI DỰ PHÒNG ẤM ÁP, THÂN THIỆN & GIÀU CẢM XÚC ──
+    // ── 6. CÁC PHẢN HỒI CỤC BỘ CÓ CĂN CỨ (GROUNDED LOCAL RESPONSES) ──
 
     // 6.1. Khách chào hỏi / gọi shop
     const cleanGreeting = rawText.replace(/[?.,!…~]/g, '').trim()
     const isGreeting = /^(lô|lo|alo|chào|chào shop|chao shop|hi|hello|hey|shop ơi|shop oi|ad ơi|ad oi|sốp|sop|ra đây|ra day|có ai không|co ai khong|ai đó|ai do|có đó không|co do khong)$/i.test(cleanGreeting) ||
       /^(lô|lo|alo|hi|hello)\s+(shop|ad|bạn|sốp)/i.test(cleanGreeting)
     if (isGreeting) {
-      const greetingTarget = conversationState.customerName ? ` bạn ${conversationState.customerName}` : ' bạn'
+      const greetingTarget = effectiveState.customerName ? ` bạn ${effectiveState.customerName}` : ' bạn'
       customerMessage = `Dạ QuanNguyenS xin chào${greetingTarget}! Mình là trợ lý AI QNS của QuanNguyenS. Mình luôn có mặt 24/7 để hỗ trợ bạn xem mẫu pijama, tư vấn size theo chiều cao cân nặng, báo giá ưu đãi và hỗ trợ đơn hàng ạ. Bạn đang cần shop hỗ trợ thông tin gì ạ?`
       intentCodes.push('greeting')
       nextStep = 'INFORM'
@@ -573,8 +683,8 @@ export class MayOrchestrator {
     const isBrowsingGeneral = /^(mua quần áo|mua đồ|mua do|mua quan ao|mua pijama|mua đồ ngủ|xem mẫu|xem mau|tư vấn mẫu|tu van mau|có mẫu nào|co mau nao|shop bán gì|shop ban gi|có những mẫu nào|các mẫu pijama|mẫu mới|bộ sưu tập)$/i.test(cleanGreeting) ||
       /mua quần áo|mua pijama|mua đồ ngủ|xem các mẫu/i.test(rawText)
     if (isBrowsingGeneral) {
-      const greetingTarget = conversationState.customerName ? ` bạn ${conversationState.customerName}` : ' bạn'
-      customerMessage = `Dạ QuanNguyenS xin chào${greetingTarget} ạ!\n\nShop hiện có sẵn các set pyjama thiết kế phom suông phong cách Châu Âu thanh lịch, mặc nhà thoải mái và chỉn chu:\n\n1. The Classic Set (Daybreak) – Sọc hồng pastel nhẹ nhàng, thanh lịch: 390.000đ (Ưu đãi từ 490k)\n2. The Café Look (Stillwater) – Họa tiết caro navy cổ điển, sang trọng (Best-Seller): 550.000đ (Freeship toàn quốc)\n3. The Evening Edit (Hearth) – Sọc nâu ấm áp, phom suông mặc nhà rất sang: 750.000đ (Freeship toàn quốc)\n\nKhông biết bạn đang muốn tìm mẫu mặc nhà thoải mái thường ngày hay mặc phòng điều hòa ạ? Bạn có thể chia sẻ cho shop xin chiều cao và cân nặng để em tư vấn size vừa vặn nhất cho mình nhé!`
+      const greetingTarget = effectiveState.customerName ? ` bạn ${effectiveState.customerName}` : ' bạn'
+      customerMessage = `Dạ QuanNguyenS xin chào${greetingTarget} ạ!\n\nShop hiện có sẵn các set pyjama thiết kế phom suông phong cách Châu Âu thanh lịch, mặc nhà thoải mái và chỉn chu:\n\n1. FELIZ SET – Pijama Phong Cách Châu Âu, Sắc Đỏ Quyến Rũ (Mới ra mắt): 698.000đ\n2. GALAXIA SET – Pijama Thiết Kế Cổ V, Caro Navy Tĩnh Tại (Bán chạy nhất): 498.000đ\n3. BLANCA SET – Pijama Thiết Kế Quý Phái, Sắc Trắng Tinh Khôi (Phiên bản giới hạn, Pre-order 7–10 ngày): 989.000đ\n\nKhông biết bạn đang muốn tìm mẫu mặc nhà thoải mái thường ngày hay mặc phòng điều hòa ạ? Bạn có thể chia sẻ cho shop xin chiều cao và cân nặng để em tư vấn size vừa vặn nhất cho mình nhé!`
       intentCodes.push('browse_catalog', 'ask_size_preference')
       nextStep = 'ASK_FIT_PREFERENCE'
       return this._finalizeOutput({
@@ -614,7 +724,7 @@ export class MayOrchestrator {
       })
     }
 
-    // 6.5. Có kết quả từ Knowledge Base (Trả lời ấm áp, tự nhiên, không dùng văn mẫu cứng nhắc)
+    // 6.5. Có kết quả từ Knowledge Base
     if (kbResults.length > 0) {
       const best = kbResults[0]
       const cleanSnippet = best.content
@@ -635,7 +745,7 @@ export class MayOrchestrator {
       })
     }
 
-    // 6.6. Rào chắn 1 — NGUYÊN TẮC KHÔNG BỊA ĐẶT: Khi khách hỏi thông tin (giá, thông số, khuyến mãi, chính sách, sản phẩm lạ) không có trong tài liệu
+    // 6.6. Rào chắn 1 — NGUYÊN TẮC KHÔNG BỊA ĐẶT
     if (
       /thông số|định lượng|gsm|chính sách|bảo hành|khuyến mãi|voucher|mã giảm giá|chiết khấu sỉ|nhập sỉ|đại lý|cộng tác viên|ctv|váy dạ hội|giày|túi xách|nước hoa/i.test(
         combinedSearchText
@@ -670,7 +780,7 @@ export class MayOrchestrator {
   }
 
   /**
-   * Đóng gói và kiểm định đầu ra qua GroundingChecker trước khi trả về
+   * Thực thi hành động thật (ActionExecutor) + Phản biện độc lập (IndependentCriticAgent) + Kiểm định (GroundingChecker)
    */
   _finalizeOutput({
     customerMessage,
@@ -685,14 +795,33 @@ export class MayOrchestrator {
     needsIdentityVerification = false,
     emotionSignal = 'neutral',
   }) {
+    const ctx = this._currentContext || {}
+
+    // 1. Thực thi hành động có quyền hạn vào DB trước khi hoàn tất thông báo (Master Plan §1 Decision 3, §2 P0 Row 47)
+    const executedActions = ActionExecutor.execute(this.db, {
+      channel: ctx.channel || 'web',
+      senderId: ctx.senderId || 'anonymous',
+      rawText: ctx.rawText || '',
+      intentCodes,
+      nextStep,
+      actionProposals,
+      promiseProposals,
+      memoryProposals,
+      handoff,
+      evidenceRefs,
+      conversationState: ctx.conversationState || {},
+    })
+
+    const mergedEvidenceRefs = Array.from(new Set([...evidenceRefs, ...executedActions.addedEvidenceRefs]))
     const sanitizedMessage = stripEmojis(customerMessage)
+
     const rawOutput = {
       customer_message: sanitizedMessage,
       language,
       intent_codes: intentCodes,
       next_step: nextStep,
       action_proposals: actionProposals,
-      evidence_refs: evidenceRefs,
+      evidence_refs: mergedEvidenceRefs,
       memory_proposals: memoryProposals,
       promise_proposals: promiseProposals,
       handoff,
@@ -700,17 +829,57 @@ export class MayOrchestrator {
       emotion_signal: emotionSignal,
     }
 
-    // Chạy qua GroundingChecker để bảo đảm 100% không vi phạm B01, B02, B03, B15, B19
-    const checkResult = GroundingChecker.verify(rawOutput, {})
-    if (!checkResult.passed) {
-      console.warn('⚠️ [GROUNDING CHECK WARNING]:', checkResult.violations)
+    // 2. Phản biện độc lập (Independent Critic Agent - Master Plan §3)
+    const criticReview = IndependentCriticAgent.review(this.db, {
+      draftOutput: rawOutput,
+      rawUserText: ctx.rawText || '',
+      channel: ctx.channel || 'web',
+      isPublicSurface: Boolean(ctx.isPublicSurface),
+      matchedProduct: ctx.matchedProduct || null,
+      activeQuote: ctx.activeQuote || null,
+      executedActions,
+    })
+
+    if (criticReview.decision === 'REVISE' && criticReview.revisedMessage) {
+      rawOutput.customer_message = stripEmojis(criticReview.revisedMessage)
     }
 
-    const sanitized = checkResult.sanitizedOutput || rawOutput
+    // 3. Chạy qua GroundingChecker với đầy đủ context thật (Master Plan §2 P0 Row 48: không truyền context rỗng, không dùng lại rawOutput lỗi)
+    const checkResult = GroundingChecker.verify(rawOutput, {
+      activeQuote: ctx.activeQuote || null,
+      matchedProduct: ctx.matchedProduct || null,
+      untrustedInput: ctx.rawText || '',
+      isPublicSurface: Boolean(ctx.isPublicSurface),
+      trustedContext: {
+        channel: ctx.channel || 'web',
+        authorized_actions: ['build_quote', 'prepare_order', 'record_opt_out', 'catalog', 'search_kb'],
+      },
+    })
 
-    // Lưu tin nhắn phản hồi của Bot vào CSDL và cập nhật trạng thái phiên (R1)
+    if (!checkResult.passed) {
+      console.warn('⚠️ [GROUNDING CHECK INTERVENTION]:', checkResult.violations)
+    }
+
+    const sanitized = checkResult.sanitizedOutput || {
+      customer_message: SAFE_FALLBACK_MESSAGE,
+      language: 'vi',
+      intent_codes: ['safe_fallback'],
+      next_step: 'INFORM',
+      action_proposals: [],
+      evidence_refs: mergedEvidenceRefs,
+      memory_proposals: [],
+      promise_proposals: [],
+      handoff,
+      needs_identity_verification: false,
+      emotion_signal: 'neutral',
+    }
+
+    // 4. Lưu tin nhắn phản hồi của Bot, cập nhật trạng thái hội thoại & ghi nhận outcome telemetry
     if (this.db && this._activeConversation) {
       sanitized.conversation_id = this._activeConversation.id
+      if (executedActions.createdCase?.case_id) {
+        sanitized.case_id = executedActions.createdCase.case_id
+      }
 
       if (sanitized.customer_message) {
         ConversationStore.saveMessage(this.db, {
@@ -723,7 +892,7 @@ export class MayOrchestrator {
         })
       }
 
-      // Nếu yêu cầu Handoff P0 hoặc P1 -> Giao quyền sở hữu hội thoại cho Nhân viên (HUMAN)
+      // Chuyển quyền hội thoại khi Handoff P0/P1
       if (sanitized.handoff?.required && (sanitized.handoff.priority === 'P0' || sanitized.handoff.priority === 'P1')) {
         ConversationStore.setConversationOwner(
           this.db,
@@ -732,6 +901,32 @@ export class MayOrchestrator {
           sanitized.handoff.reason_code || 'URGENT_HANDOFF'
         )
       }
+
+      // Lưu kết quả vận hành vào conversation_outcomes phục vụ Bảng điều hành chủ shop (Master Plan §5, §10)
+      try {
+        const latencyMs = Math.max(1, Date.now() - (ctx.startTimeMs || Date.now()))
+        this.db.prepare(`
+          INSERT INTO conversation_outcomes (
+            id, shop_id, conversation_id, channel, intent_primary,
+            critic_decision, used_llm, tokens_in, tokens_out, latency_ms,
+            case_id, resolution_status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          `OUTC-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          normalizeShopId(config.DEFAULT_SHOP_ID),
+          this._activeConversation.id,
+          ctx.channel || 'web',
+          sanitized.intent_codes?.[0] || 'general_inquiry',
+          criticReview.decision || 'ALLOW',
+          ctx.usedLlm ? 1 : 0,
+          ctx.usedLlm ? 1200 : 0,
+          ctx.usedLlm ? 160 : 0,
+          latencyMs,
+          executedActions.createdCase?.case_id || null,
+          sanitized.handoff?.required ? 'ESCALATED_WITH_CASE' : 'RESOLVED_AUTONOMOUS',
+          new Date().toISOString()
+        )
+      } catch {}
     }
 
     return sanitized

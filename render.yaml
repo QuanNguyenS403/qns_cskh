@@ -51,11 +51,11 @@ services:
       - key: CSKH_WEBHOOK_SECRET
         generateValue: true
 
-      # ── Model AI Gemini thế hệ mới ────────────────────────────────────────
+      # ── Model AI Gemini thế hệ mới (Master Plan §8: Tối ưu chi phí & tốc độ) ──
       - key: LLM_PROVIDER
         value: gemini
       - key: GEMINI_MODEL
-        value: gemini-3.8-flash
+        value: gemini-3.5-flash-lite
       - key: GEMINI_FALLBACK_MODEL
         value: gemini-3.5-flash
 

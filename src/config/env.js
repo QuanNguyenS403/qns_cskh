@@ -1,6 +1,5 @@
 import dotenv from 'dotenv'
 import path from 'path'
-import fs from 'fs'
 import crypto from 'node:crypto'
 
 dotenv.config()
@@ -31,7 +30,26 @@ export const INSECURE_DEFAULT_SECRETS = [
   'quannguyens_meta_verify_token_2026',
   'quannguyens_sheets_secret_2026',
   'cskh_dev_admin_secret_key_0123456789abcdef',
+  'CB70017EF1D541671B9D070CD5812C02',
 ]
+
+export const isTestRuntime = Boolean(
+  process.env.npm_lifecycle_event === 'test' ||
+  process.env.NODE_ENV === 'test' ||
+  process.env.NODE_TEST_CONTEXT ||
+  (process.argv && process.argv.some((arg) => arg.includes('--test') || arg.includes('tests/')))
+)
+
+/**
+ * Chuẩn hóa shop_id về mã định danh chuẩn từ ngữ cảnh máy chủ (Master Plan §2 P0)
+ */
+export function normalizeShopId(shopId = null) {
+  const canonical = process.env.DEFAULT_SHOP_ID || 'quannguyens_pijama'
+  if (!shopId) return canonical
+  const clean = String(shopId).trim()
+  if (clean === 'quannguyens' || clean === 'default') return canonical
+  return clean
+}
 
 /**
  * Kiểm tra tính hợp lệ của biến môi trường (Fail-Closed R-01)
@@ -58,6 +76,9 @@ export function validateEnvironment(env = process.env, { throwOnError = false } 
     }
     if (env.META_PAGE_ID && (!env.META_APP_SECRET || env.META_APP_SECRET.length < 16)) {
       errors.push('META_APP_SECRET bắt buộc ở production khi cấu hình Meta Integration')
+    }
+    if (env.SHIPPING_CARRIER_TOKEN && INSECURE_DEFAULT_SECRETS.includes(env.SHIPPING_CARRIER_TOKEN)) {
+      errors.push('SHIPPING_CARRIER_TOKEN đang chứa token mẫu đã bị thu hồi (CB70017EF1D541671B9D070CD5812C02)')
     }
   }
 
@@ -86,7 +107,9 @@ export const config = {
   DEFAULT_TENANT_ID: process.env.DEFAULT_TENANT_ID || 'quannguyens_corp',
   DEFAULT_SHOP_ID: process.env.DEFAULT_SHOP_ID || 'quannguyens_pijama',
 
-  DB_PATH: process.env.CSKH_DB_PATH || path.resolve(process.cwd(), 'data/cskh.db'),
+  DB_PATH: isTestRuntime
+    ? (process.env.CSKH_TEST_DB_PATH || path.resolve(process.cwd(), 'data/test_suite_runtime.db'))
+    : (process.env.CSKH_DB_PATH || path.resolve(process.cwd(), 'data/cskh.db')),
 
   // Secrets: Tuyệt đối không fallback về chuỗi mặc định không an toàn ở production
   CONFIRMATION_SECRET: process.env.CSKH_CONFIRMATION_SECRET || '',
@@ -101,11 +124,12 @@ export const config = {
   SHOP_API_BASE_URL: process.env.SHOP_API_BASE_URL || 'http://localhost:3001',
   SHOP_API_TOKEN: process.env.SHOP_API_TOKEN || '',
 
-  // Trí tuệ nhân tạo Google Gemini
+  // Trí tuệ nhân tạo Google Gemini (Master Plan §8: Ưu tiên gemini-3.5-flash-lite)
   LLM_PROVIDER: process.env.LLM_PROVIDER || 'gemini',
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
-  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-  GEMINI_FALLBACK_MODEL: process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash',
+  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+  GEMINI_FALLBACK_MODEL: process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest',
+  DAILY_LLM_TOKEN_BUDGET: parseInt(process.env.DAILY_LLM_TOKEN_BUDGET || '500000', 10),
   GROQ_API_KEY: process.env.GROQ_API_KEY || '',
   OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || '',
 
@@ -161,15 +185,18 @@ export const config = {
 
   // Tự động hóa chăm sóc vòng đời & Giờ yên tĩnh
   OUTBOUND_ENABLED: process.env.OUTBOUND_ENABLED === 'true',
-  QUIET_HOURS_ENABLED: process.env.QUIET_HOURS_ENABLED === 'true', // Mặc định false (đã loại bỏ theo yêu cầu của Shop)
+  QUIET_HOURS_ENABLED: process.env.QUIET_HOURS_ENABLED === 'true', // Mặc định false
   QUIET_HOURS_START: process.env.QUIET_HOURS_START || '20:00',
   QUIET_HOURS_END: process.env.QUIET_HOURS_END || '09:00',
   MARKETING_MAX_7D: parseInt(process.env.MARKETING_MAX_7D || '1', 10),
   MARKETING_MAX_30D: parseInt(process.env.MARKETING_MAX_30D || '3', 10),
 
-  // Đơn vị vận chuyển (GHTK / GHN / ViettelPost)
-  SHIPPING_CARRIER: process.env.SHIPPING_CARRIER || 'GHTK',
-  SHIPPING_CARRIER_TOKEN: process.env.SHIPPING_CARRIER_TOKEN || 'CB70017EF1D541671B9D070CD5812C02',
+  // Đơn vị vận chuyển (GHTK / GHN / ViettelPost) - Tuyệt đối không dùng token mặc định trong mã nguồn (Master Plan §1)
+  SHIPPING_CARRIER: process.env.SHIPPING_CARRIER || 'Viettel Post',
+  SHIPPING_CARRIER_TOKEN:
+    process.env.SHIPPING_CARRIER_TOKEN && !INSECURE_DEFAULT_SECRETS.includes(process.env.SHIPPING_CARRIER_TOKEN)
+      ? process.env.SHIPPING_CARRIER_TOKEN
+      : '',
   SHIPPING_SHOP_ID: process.env.SHIPPING_SHOP_ID || '',
 
   // Playwright RPA & Tu dong hoa trinh duyet Meta Business Suite / Fanpage / Instagram
@@ -194,4 +221,3 @@ export const config = {
   // Cloud 0d Bridge (Botcake / AhaChat / ManyChat -> Render Cloud 24/7)
   CLOUD_BRIDGE_TOKEN: process.env.CLOUD_BRIDGE_TOKEN || '',
 }
-

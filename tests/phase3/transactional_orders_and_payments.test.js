@@ -18,27 +18,27 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
 
   describe('1. Inventory Availability & Stock Reservations (Gates T02, T11)', () => {
     it('Kiểm tra tồn kho chính xác và phân biệt biến thể có sẵn vs hết hàng', () => {
-      // Daybreak S có sẵn 10 cái
-      const daybreakAvail = InventoryService.checkAvailability(db, {
-        sku: 'QNS-DAYBREAK-SET',
+      // Feliz S có sẵn 50 cái
+      const felizAvail = InventoryService.checkAvailability(db, {
+        sku: 'FELIZ-SET',
         size: 'S',
       })
-      assert.strictEqual(daybreakAvail.available, true)
-      assert.strictEqual(daybreakAvail.availableStock, 10)
+      assert.strictEqual(felizAvail.available, true)
+      assert.strictEqual(felizAvail.availableStock, 50)
 
-      // Stillwater M không có sẵn (hết hàng)
-      const stillwaterAvail = InventoryService.checkAvailability(db, {
-        sku: 'QNS-STILLWATER-SET',
-        size: 'M',
+      // Galaxia L không có sẵn (không có size L)
+      const galaxiaAvail = InventoryService.checkAvailability(db, {
+        sku: 'GALAXIA-SET',
+        size: 'L',
       })
-      assert.strictEqual(stillwaterAvail.available, false)
-      assert.strictEqual(stillwaterAvail.availableStock, 0)
+      assert.strictEqual(galaxiaAvail.available, false)
+      assert.strictEqual(galaxiaAvail.availableStock, 0)
     })
 
     it('T11: Giữ tồn kho nguyên tử (Reservation) có TTL làm giảm tồn kho khả dụng', () => {
-      // Giữ 3 bộ Daybreak S
+      // Giữ 3 bộ Feliz S
       const res = InventoryService.reserveStock(db, {
-        sku: 'QNS-DAYBREAK-SET',
+        sku: 'FELIZ-SET',
         size: 'S',
         quantity: 3,
         ttlMinutes: 15,
@@ -47,21 +47,21 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
       assert.strictEqual(res.status, 'SUCCEEDED')
       assert.ok(res.reservation_id.startsWith('RES-'))
 
-      // Kiểm tra lại tồn kho: ban đầu 10 - giữ 3 = còn 7
+      // Kiểm tra lại tồn kho: ban đầu 50 - giữ 3 = còn 47
       const checkAfter = InventoryService.checkAvailability(db, {
-        sku: 'QNS-DAYBREAK-SET',
+        sku: 'FELIZ-SET',
         size: 'S',
       })
-      assert.strictEqual(checkAfter.availableStock, 7)
+      assert.strictEqual(checkAfter.availableStock, 47)
       assert.strictEqual(checkAfter.reservedStock, 3)
 
-      // Khi giải phóng reservation -> tồn kho phục hồi về 10
+      // Khi giải phóng reservation -> tồn kho phục hồi về 50
       InventoryService.releaseReservation(db, res.reservation_id)
       const checkReleased = InventoryService.checkAvailability(db, {
-        sku: 'QNS-DAYBREAK-SET',
+        sku: 'FELIZ-SET',
         size: 'S',
       })
-      assert.strictEqual(checkReleased.availableStock, 10)
+      assert.strictEqual(checkReleased.availableStock, 50)
     })
   })
 
@@ -69,7 +69,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
     it('prepare_order cấp Token xác nhận và commit_order chốt đơn thành công', () => {
       // 1. Tạo Quote
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
 
       // 2. Prepare Order
@@ -103,7 +103,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
 
     it('B06: Token xác nhận bị từ chối nếu payload bị sửa đổi trái phép', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
 
       const prepareRes = OrderService.prepareOrder(db, {
@@ -127,7 +127,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
 
     it('B06: Token xác nhận là Single-Use, không thể commit 2 lần', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
 
       const prepareRes = OrderService.prepareOrder(db, {
@@ -159,7 +159,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
 
     beforeEach(() => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prepareRes = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -200,7 +200,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
   describe('4. Payment Request & VietQR (Gates B09, B19)', () => {
     it('Tạo yêu cầu thanh toán VietQR với tài khoản do máy chủ quản lý', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prepareRes = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -228,7 +228,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
 
     beforeEach(() => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prepareRes = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -324,7 +324,7 @@ describe('PHASE 3: Transactional Tools, Orders & Payments (Gates B05–B10, T11�
 
     beforeEach(() => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prepareRes = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,

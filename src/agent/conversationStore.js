@@ -1,13 +1,14 @@
 ﻿import crypto from 'crypto'
-import { config } from '../config/env.js'
+import { config, normalizeShopId } from '../config/env.js'
 
 /**
- * CONVERSATION & MESSAGE STORAGE MANAGER (Phase R1)
+ * CONVERSATION & MESSAGE STORAGE MANAGER (Phase R1 & Master Plan §2 P1 Row 54)
  * Quản lý phiên hội thoại bền vững (Durable Conversations) và lịch sử tin nhắn (Messages) trong SQLite.
  * Đảm bảo:
  * 1. Lưu trữ và nạp lịch sử đa lượt tin cậy qua các lần khởi động lại máy chủ.
- * 2. Phân định quyền sở hữu hội thoại (conversation_owner: BOT vs HUMAN).
- * 3. Hỗ trợ truy vấn ngữ cảnh gần nhất cho mô hình ngôn ngữ (LLM Context Window).
+ * 2. Chỉ cập nhật `last_interaction_at` khi khách hàng thực sự gửi tin (INBOUND CUSTOMER),
+ *    tuyệt đối KHÔNG để tin nhắn của Bot hoặc job nền kéo dài nhầm cửa sổ 24h của Meta!
+ * 3. Hỗ trợ thu hồi tự động các hội thoại `HUMAN` bị bỏ quên quá hạn về `BOT` kèm mở Case dịch vụ.
  */
 
 export class ConversationStore {
@@ -25,6 +26,7 @@ export class ConversationStore {
 
     const cleanChannel = String(channel).toLowerCase()
     const cleanSenderId = String(channelSenderId)
+    const canonicalShopId = normalizeShopId(shopId)
 
     // 1. Tìm phiên hội thoại hiện có theo UNIQUE(channel, channel_conversation_id)
     const existing = db.prepare(`
@@ -50,7 +52,7 @@ export class ConversationStore {
       `).run(
         conversationId,
         tenantId,
-        shopId,
+        canonicalShopId,
         cleanChannel,
         cleanSenderId,
         customerId,
@@ -61,7 +63,6 @@ export class ConversationStore {
 
       return db.prepare(`SELECT * FROM conversations WHERE id = ?`).get(conversationId)
     } catch (err) {
-      // Trường hợp race condition: đọc lại
       const raceRow = db.prepare(`
         SELECT * FROM conversations
         WHERE channel = ? AND channel_conversation_id = ?
@@ -73,6 +74,7 @@ export class ConversationStore {
 
   /**
    * Lưu một tin nhắn (Inbound hoặc Outbound) vào bảng messages
+   * Master Plan §2 P1 Row 54: Chỉ cập nhật `last_interaction_at` khi khách gửi (INBOUND CUSTOMER).
    */
   static saveMessage(db, {
     conversationId,
@@ -107,12 +109,20 @@ export class ConversationStore {
       createdAt
     )
 
-    // Cập nhật mốc tương tác gần nhất trong bảng conversations
-    db.prepare(`
-      UPDATE conversations
-      SET last_interaction_at = ?, updated_at = ?
-      WHERE id = ?
-    `).run(createdAt, createdAt, conversationId)
+    // Chỉ cập nhật mốc tương tác khách hàng (last_interaction_at) khi là tin INBOUND từ CUSTOMER
+    if (direction === 'INBOUND' && senderType === 'CUSTOMER') {
+      db.prepare(`
+        UPDATE conversations
+        SET last_interaction_at = ?, updated_at = ?
+        WHERE id = ?
+      `).run(createdAt, createdAt, conversationId)
+    } else {
+      db.prepare(`
+        UPDATE conversations
+        SET updated_at = ?
+        WHERE id = ?
+      `).run(createdAt, conversationId)
+    }
 
     return {
       id: messageId,
@@ -138,7 +148,6 @@ export class ConversationStore {
       ORDER BY created_at ASC
     `).all(conversationId)
 
-    // Lấy tối đa limit tin nhắn gần nhất
     const trimmed = rows.slice(-limit)
 
     return trimmed.map((row) => ({
@@ -147,10 +156,36 @@ export class ConversationStore {
       senderType: row.sender_type,
       senderId: row.sender_id,
       text: row.content_text,
+      payloadJson: row.payload_json,
       direction: row.direction,
       providerMessageId: row.provider_message_id,
       createdAt: row.created_at,
     }))
+  }
+
+  /**
+   * Trích xuất trạng thái hội thoại đã xác nhận từ lịch sử tin nhắn (activeProductId, số đo, SĐT)
+   * Giúp khách không phải lặp lại mẫu/size ở các lượt chat tiếp theo trên Messenger/IG (Master Plan §2 P1 Row 54)
+   */
+  static inferConfirmedContext(db, conversationId) {
+    const recent = this.getRecentMessages(db, conversationId, 8)
+    let activeProductId = null
+
+    for (const msg of recent) {
+      const t = String(msg.text || '').toLowerCase()
+      if (/feliz|màu đỏ|sắc đỏ|set đỏ|classic/i.test(t)) {
+        activeProductId = 'FELIZ-SET'
+      } else if (/galaxia|caro navy|cafe|navy/i.test(t)) {
+        activeProductId = 'GALAXIA-SET'
+      } else if (/blanca|màu trắng|sắc trắng|set trắng|evening/i.test(t)) {
+        activeProductId = 'BLANCA-SET'
+      }
+    }
+
+    return {
+      activeProductId,
+      history: recent.map((m) => ({ role: m.role, text: m.text })),
+    }
   }
 
   /**
@@ -177,5 +212,20 @@ export class ConversationStore {
     if (!db || !conversationId) return false
     const conv = db.prepare(`SELECT conversation_owner FROM conversations WHERE id = ?`).get(conversationId)
     return conv && conv.conversation_owner === 'HUMAN'
+  }
+
+  /**
+   * Thu hồi các hội thoại chuyển HUMAN nhưng quá hạn không có người trực về lại BOT xử lý (Master Plan §2 P0 Row 47)
+   */
+  static reclaimStaleHumanConversations(db, maxIdleMinutes = 120) {
+    if (!db) return 0
+    const cutoff = new Date(Date.now() - maxIdleMinutes * 60 * 1000).toISOString()
+    const now = new Date().toISOString()
+    const info = db.prepare(`
+      UPDATE conversations
+      SET conversation_owner = 'BOT', updated_at = ?
+      WHERE conversation_owner = 'HUMAN' AND updated_at < ?
+    `).run(now, cutoff)
+    return info.changes
   }
 }

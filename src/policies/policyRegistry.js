@@ -1,13 +1,14 @@
 /**
- * POLICY REGISTRY & VERSIONING (Blueprint §8, §16.2, Gates B04, T07, T42)
- * 
+ * POLICY REGISTRY & VERSIONING (Blueprint §8, §16.2, Gates B04, T07, T42, Master Plan §2 P0 Row 51)
+ *
  * - Quản lý phiên bản chính sách: DRAFT vs APPROVED.
- * - Tuyệt đối không hard-code chính sách vào prompt/logic.
+ * - Chuẩn hóa tra cứu shopId thống nhất giữa `quannguyens_pijama` và alias `quannguyens`.
  * - Chính sách chưa APPROVED (hoặc đang DRAFT) thì không được nhắc như quyền lợi đang áp dụng (B04, T07).
  * - Đóng băng chính sách vào snapshot tại thời điểm tạo đơn/quote (T42): Đơn cũ luôn giữ quyền đã cam kết.
  */
 
 import crypto from 'node:crypto'
+import { config } from '../config/env.js'
 
 export const POLICY_TYPES = {
   SHIPPING: 'shipping',
@@ -17,12 +18,20 @@ export const POLICY_TYPES = {
   COD_INSPECTION: 'cod_inspection',
 }
 
+function getCandidateShopIds(shopId) {
+  const primary = shopId || config.DEFAULT_SHOP_ID || 'quannguyens_pijama'
+  const candidates = [primary]
+  if (primary === 'quannguyens_pijama') candidates.push('quannguyens')
+  else if (primary === 'quannguyens') candidates.push('quannguyens_pijama')
+  return candidates
+}
+
 /**
  * Đăng ký hoặc cập nhật một phiên bản chính sách
  */
 export function registerPolicy(db, {
   tenantId = 'default',
-  shopId = 'quannguyens',
+  shopId = config.DEFAULT_SHOP_ID,
   policyType,
   version,
   effectiveDate = new Date().toISOString(),
@@ -79,7 +88,7 @@ export function registerPolicy(db, {
 /**
  * Phê duyệt chính sách (Chuyển từ DRAFT -> APPROVED)
  */
-export function approvePolicy(db, { shopId = 'quannguyens', policyType, version, approvedBy }) {
+export function approvePolicy(db, { shopId = config.DEFAULT_SHOP_ID, policyType, version, approvedBy }) {
   if (!approvedBy) {
     throw new Error('approvedBy là bắt buộc khi duyệt chính sách')
   }
@@ -101,37 +110,53 @@ export function approvePolicy(db, { shopId = 'quannguyens', policyType, version,
 
 /**
  * Lấy chính sách đang ĐÃ DUYỆT (APPROVED) và có hiệu lực mới nhất
- * Nếu chưa duyệt (hoặc chỉ có DRAFT), trả về null -> Agent không được hứa trước (B04, T07)
  */
-export function getApprovedPolicy(db, { shopId = 'quannguyens', policyType }) {
+export function getApprovedPolicy(db, { shopId = config.DEFAULT_SHOP_ID, policyType }) {
+  if (!db) return null
   const now = new Date().toISOString()
-  const row = db.prepare(`
-    SELECT * FROM policy_versions
-    WHERE shop_id = ? AND policy_type = ? AND status = 'APPROVED' AND effective_date <= ?
-    ORDER BY effective_date DESC, created_at DESC, version DESC, id DESC
-    LIMIT 1
-  `).get(shopId, policyType, now)
+  const candidates = getCandidateShopIds(shopId)
 
-  if (!row) return null
+  for (const candidateShopId of candidates) {
+    // Nếu shopId truyền vào đã có bất kỳ bản ghi nào của policyType này (kể cả DRAFT), không tự nhảy sang alias khác
+    const anyVersionForShop = db.prepare(`
+      SELECT 1 FROM policy_versions WHERE shop_id = ? AND policy_type = ? LIMIT 1
+    `).get(candidateShopId, policyType)
 
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    shopId: row.shop_id,
-    policyType: row.policy_type,
-    version: row.version,
-    effectiveDate: row.effective_date,
-    status: row.status,
-    content: JSON.parse(row.content_json),
-    approvedBy: row.approved_by,
-    approvedAt: row.approved_at,
+    const row = db.prepare(`
+      SELECT * FROM policy_versions
+      WHERE shop_id = ? AND policy_type = ? AND status = 'APPROVED' AND effective_date <= ?
+      ORDER BY effective_date DESC, created_at DESC, version DESC, id DESC
+      LIMIT 1
+    `).get(candidateShopId, policyType, now)
+
+    if (row) {
+      return {
+        id: row.id,
+        tenantId: row.tenant_id,
+        shopId: row.shop_id,
+        policyType: row.policy_type,
+        version: row.version,
+        effectiveDate: row.effective_date,
+        status: row.status,
+        content: JSON.parse(row.content_json),
+        approvedBy: row.approved_by,
+        approvedAt: row.approved_at,
+      }
+    }
+
+    if (anyVersionForShop) {
+      // ShopId này chỉ có bản DRAFT (chưa duyệt) -> trả về null đúng chuẩn Gate T07
+      return null
+    }
   }
+
+  return null
 }
 
 /**
  * Lấy tất cả các chính sách đã duyệt hiện hành của shop
  */
-export function getAllApprovedPolicies(db, shopId = 'quannguyens') {
+export function getAllApprovedPolicies(db, shopId = config.DEFAULT_SHOP_ID) {
   const types = Object.values(POLICY_TYPES)
   const policies = {}
   for (const t of types) {
@@ -143,35 +168,38 @@ export function getAllApprovedPolicies(db, shopId = 'quannguyens') {
 /**
  * Lấy chi tiết phiên bản chính sách cụ thể (bất kể trạng thái)
  */
-export function getPolicyVersion(db, { shopId = 'quannguyens', policyType, version }) {
-  const row = db.prepare(`
-    SELECT * FROM policy_versions
-    WHERE shop_id = ? AND policy_type = ? AND version = ?
-  `).get(shopId, policyType, version)
+export function getPolicyVersion(db, { shopId = config.DEFAULT_SHOP_ID, policyType, version }) {
+  for (const candidateShopId of getCandidateShopIds(shopId)) {
+    const row = db.prepare(`
+      SELECT * FROM policy_versions
+      WHERE shop_id = ? AND policy_type = ? AND version = ?
+    `).get(candidateShopId, policyType, version)
 
-  if (!row) return null
-
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    shopId: row.shop_id,
-    policyType: row.policy_type,
-    version: row.version,
-    effectiveDate: row.effective_date,
-    status: row.status,
-    content: JSON.parse(row.content_json),
-    approvedBy: row.approved_by,
-    approvedAt: row.approved_at,
+    if (row) {
+      return {
+        id: row.id,
+        tenantId: row.tenant_id,
+        shopId: row.shop_id,
+        policyType: row.policy_type,
+        version: row.version,
+        effectiveDate: row.effective_date,
+        status: row.status,
+        content: JSON.parse(row.content_json),
+        approvedBy: row.approved_by,
+        approvedAt: row.approved_at,
+      }
+    }
   }
+
+  return null
 }
 
 /**
  * Đóng băng chính sách thành Snapshot gắn liền với Đơn hàng / Báo giá (T42)
- * Đảm bảo đơn cũ luôn lưu giữ nguyên văn điều khoản cam kết tại thời điểm mua.
  */
 export function createPolicySnapshot(db, {
   tenantId = 'default',
-  shopId = 'quannguyens',
+  shopId = config.DEFAULT_SHOP_ID,
   orderId = null,
   quoteId = null,
 }) {
@@ -219,9 +247,8 @@ export function getPolicySnapshot(db, { snapshotId = null, orderId = null }) {
 
 /**
  * Đánh giá điều khoản đơn hàng dựa trên Snapshot (T42)
- * Nếu đơn hàng có snapshot, dùng snapshot; không tự ý áp dụng chính sách mới.
  */
-export function getApplicableOrderPolicy(db, { orderId, policyType, shopId = 'quannguyens' }) {
+export function getApplicableOrderPolicy(db, { orderId, policyType, shopId = config.DEFAULT_SHOP_ID }) {
   if (orderId) {
     const snapshot = getPolicySnapshot(db, { orderId })
     if (snapshot && snapshot.policies && snapshot.policies[policyType]) {
@@ -233,7 +260,6 @@ export function getApplicableOrderPolicy(db, { orderId, policyType, shopId = 'qu
     }
   }
 
-  // Nếu không có snapshot cũ, lấy chính sách đã duyệt hiện tại
   const currentApproved = getApprovedPolicy(db, { shopId, policyType })
   return {
     source: 'current_approved',
@@ -245,11 +271,10 @@ export function getApplicableOrderPolicy(db, { orderId, policyType, shopId = 'qu
 /**
  * Khởi tạo dữ liệu chính sách mặc định cho QuanNguyenS
  */
-export function seedDefaultPolicies(db, shopId = 'quannguyens', approved = true) {
+export function seedDefaultPolicies(db, shopId = config.DEFAULT_SHOP_ID, approved = true) {
   const status = approved ? 'APPROVED' : 'DRAFT'
   const approvedBy = approved ? 'shop_owner_quan' : null
 
-  // 1. Chính sách đổi/trả v1.0
   registerPolicy(db, {
     shopId,
     policyType: POLICY_TYPES.RETURNS,
@@ -257,24 +282,23 @@ export function seedDefaultPolicies(db, shopId = 'quannguyens', approved = true)
     status,
     approvedBy,
     content: {
-      exchangeWindowDays: 7, // Hạn đổi size trong 7 ngày từ khi nhận
-      returnWindowDays: 7,   // Hạn trả hàng
+      exchangeWindowDays: 7,
+      returnWindowDays: 7,
       conditions: [
         'Sản phẩm còn nguyên tem mác, chưa qua giặt ủi hoặc sử dụng',
         'Còn nguyên hóa đơn hoặc mã đơn hàng đối chiếu',
         'Không có mùi lạ, không dơ bẩn hoặc rách hỏng do tác động ngoài',
       ],
       shippingFeePayer: {
-        defectiveOrWrongItem: 'shop_pays_100', // Lỗi do shop: shop chịu 100% phí ship 2 chiều khi hoàn qua Viettel Post
-        defectiveReturnCarrier: 'Viettel Post', // Bắt buộc hoàn qua Viettel Post
+        defectiveOrWrongItem: 'shop_pays_100',
+        defectiveReturnCarrier: 'Viettel Post',
         defectiveReturnCarrierRule: 'Bắt buộc hoàn sản phẩm theo đơn vị vận chuyển Viettel Post, nếu sử dụng đơn vị vận chuyển khác thì shop xin phép thu phí ship của bạn.',
-        sizeExchangePreference: 'customer_or_shared', // Đổi size theo ý khách: hỗ trợ theo quy định
+        sizeExchangePreference: 'customer_or_shared',
       },
-      refundProcessingDays: 3, // Hoàn tiền trong 3 ngày làm việc sau khi nhận lại hàng
+      refundProcessingDays: 3,
     },
   })
 
-  // 2. Chính sách vận chuyển & phí ship v1.0
   registerPolicy(db, {
     shopId,
     policyType: POLICY_TYPES.SHIPPING,
@@ -282,8 +306,8 @@ export function seedDefaultPolicies(db, shopId = 'quannguyens', approved = true)
     status,
     approvedBy,
     content: {
-      standardShippingFee: 30000, // Phí ship chuẩn 30.000đ toàn quốc
-      freeshipThreshold: 500000,  // Freeship cho đơn từ 500.000đ (tính sau khi trừ giảm giá)
+      standardShippingFee: 30000,
+      freeshipThreshold: 500000,
       deliveryEstimateDays: {
         hanoi_hcm: '1–2 ngày làm việc',
         provinces: '2–4 ngày làm việc',
@@ -292,7 +316,6 @@ export function seedDefaultPolicies(db, shopId = 'quannguyens', approved = true)
     },
   })
 
-  // 3. Chính sách giá và chiết khấu thanh toán v1.0
   registerPolicy(db, {
     shopId,
     policyType: POLICY_TYPES.PRICING,
@@ -300,13 +323,12 @@ export function seedDefaultPolicies(db, shopId = 'quannguyens', approved = true)
     status,
     approvedBy,
     content: {
-      bankTransferDiscountPct: 5, // Giảm 5% khi chuyển khoản VietQR
-      quoteTtlMinutes: 30,        // Báo giá có hiệu lực 30 phút
+      bankTransferDiscountPct: 5,
+      quoteTtlMinutes: 30,
       currency: 'VND',
     },
   })
 
-  // 4. Chính sách đồng kiểm COD v1.0 (Ban đầu DRAFT trừ khi shop duyệt)
   registerPolicy(db, {
     shopId,
     policyType: POLICY_TYPES.COD_INSPECTION,
@@ -319,7 +341,6 @@ export function seedDefaultPolicies(db, shopId = 'quannguyens', approved = true)
     },
   })
 
-  // 5. Chính sách bảo mật & dữ liệu v1.0
   registerPolicy(db, {
     shopId,
     policyType: POLICY_TYPES.PRIVACY,

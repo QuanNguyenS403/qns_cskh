@@ -1,7 +1,11 @@
 /**
  * Reversible Database Migrations Manager for QuanNguyenS CSKH
- * Implements Phase 0 requirements:
- * 17 tables, unique transaction constraints, outbox, promises, cases, audit logs.
+ * Implements Phase 0–6 & Master Plan requirements:
+ * - Core transactional tables (orders, payments, shipments, cases, promises, consents, outbox, jobs)
+ * - Master Plan v4 ledger & multi-agent org tables:
+ *   stock_balance, stock_movements, consumed_tokens, inbound_inbox,
+ *   sheet_import_buffer, customer_pii_vault, knowledge_candidates,
+ *   eval_cases, agent_releases, conversation_outcomes, data_purge_registry
  */
 
 export const MIGRATIONS = [
@@ -376,7 +380,6 @@ export const MIGRATIONS = [
     name: '002_policy_snapshots_and_knowledge',
     up(db) {
       db.exec(`
-        -- Bảng policy_snapshots: Đóng băng điều khoản chính sách tại thời điểm phát sinh đơn/báo giá (T42)
         CREATE TABLE IF NOT EXISTS policy_snapshots (
           id TEXT PRIMARY KEY,
           tenant_id TEXT NOT NULL,
@@ -401,7 +404,6 @@ export const MIGRATIONS = [
     name: '003_durable_kill_switch_and_security',
     up(db) {
       db.exec(`
-        -- Bảng kill_switch_state: Lưu trữ trạng thái công tắc khẩn cấp bền vững (C2)
         CREATE TABLE IF NOT EXISTS kill_switch_state (
           scope TEXT PRIMARY KEY,
           target TEXT NOT NULL,
@@ -417,10 +419,158 @@ export const MIGRATIONS = [
       `)
     },
   },
+  {
+    version: 4,
+    name: '004_master_plan_agent_org_and_ledgers',
+    up(db) {
+      db.exec(`
+        -- 1. Sổ tồn kho nguyên tử theo biến thể (Master Plan §1, §2 P0, §5)
+        CREATE TABLE IF NOT EXISTS stock_balance (
+          shop_id TEXT NOT NULL,
+          sku TEXT NOT NULL,
+          color_code TEXT NOT NULL DEFAULT 'default',
+          size TEXT NOT NULL DEFAULT 'F',
+          on_hand INTEGER NOT NULL DEFAULT 0,
+          reserved INTEGER NOT NULL DEFAULT 0,
+          available INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (shop_id, sku, color_code, size)
+        );
+
+        -- 2. Nhật ký biến động kho (Stock Movements Ledger)
+        CREATE TABLE IF NOT EXISTS stock_movements (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          sku TEXT NOT NULL,
+          color_code TEXT NOT NULL DEFAULT 'default',
+          size TEXT NOT NULL DEFAULT 'F',
+          movement_type TEXT NOT NULL,
+          quantity_delta INTEGER NOT NULL,
+          reference_type TEXT NOT NULL,
+          reference_id TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_movements_ref ON stock_movements(reference_type, reference_id);
+
+        -- 3. Bảng lưu trữ khóa xác nhận đơn dùng 1 lần bền vững qua restart (Master Plan §2 P0)
+        CREATE TABLE IF NOT EXISTS consumed_tokens (
+          token_hash TEXT PRIMARY KEY,
+          action_type TEXT NOT NULL,
+          target_id TEXT,
+          idempotency_key TEXT,
+          order_id TEXT,
+          result_json TEXT,
+          consumed_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_consumed_tokens_idem ON consumed_tokens(idempotency_key);
+
+        -- 4. Bảng Inbox bền vững lưu sự kiện Webhook trước khi trả ACK (Master Plan §2 P0, §5)
+        CREATE TABLE IF NOT EXISTS inbound_inbox (
+          id TEXT PRIMARY KEY,
+          provider_event_id TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          account_id TEXT,
+          sender_id TEXT NOT NULL,
+          target_id TEXT,
+          event_type TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'RECEIVED',
+          job_id TEXT,
+          trace_id TEXT,
+          received_at TEXT NOT NULL,
+          processed_at TEXT,
+          UNIQUE(channel, provider_event_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_inbound_inbox_status ON inbound_inbox(status, received_at);
+
+        -- 5. Khu đệm đối soát dòng dữ liệu ngoại nhập từ Google Sheets (Master Plan §2 P1)
+        CREATE TABLE IF NOT EXISTS sheet_import_buffer (
+          id TEXT PRIMARY KEY,
+          sheet_row_key TEXT UNIQUE NOT NULL,
+          order_id TEXT NOT NULL,
+          raw_row_json TEXT NOT NULL,
+          reconcile_status TEXT NOT NULL DEFAULT 'BUFFERED',
+          discrepancy_note TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        -- 6. Kho tách biệt thông tin định danh cá nhân (PII Vault - Master Plan §2 P1, §5)
+        CREATE TABLE IF NOT EXISTS customer_pii_vault (
+          customer_id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          full_name TEXT,
+          phone_normalized TEXT,
+          shipping_address TEXT,
+          email TEXT,
+          updated_at TEXT NOT NULL
+        );
+
+        -- 7. Sổ đăng ký yêu cầu xóa dữ liệu để áp lại sau khi khôi phục backup (Master Plan §2 P1, §9)
+        CREATE TABLE IF NOT EXISTS data_purge_registry (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          customer_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'FULL_PII_PURGE',
+          requested_at TEXT NOT NULL,
+          last_applied_at TEXT NOT NULL,
+          UNIQUE(shop_id, customer_id)
+        );
+
+        -- 8. Kho ứng viên tri thức & học tập thực nghiệm hàng tuần (Master Plan §3, §5, §7)
+        CREATE TABLE IF NOT EXISTS knowledge_candidates (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          topic TEXT NOT NULL,
+          sku TEXT,
+          proposed_change TEXT NOT NULL,
+          evidence_summary TEXT,
+          distinct_customer_count INTEGER NOT NULL DEFAULT 1,
+          status TEXT NOT NULL DEFAULT 'CANDIDATE',
+          eval_score REAL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        -- 9. Bộ ca kiểm thử hồi quy & kết quả thực tế (Master Plan §5, §10)
+        CREATE TABLE IF NOT EXISTS conversation_outcomes (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          conversation_id TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          intent_primary TEXT,
+          critic_decision TEXT NOT NULL DEFAULT 'ALLOW',
+          used_llm INTEGER NOT NULL DEFAULT 0,
+          tokens_in INTEGER NOT NULL DEFAULT 0,
+          tokens_out INTEGER NOT NULL DEFAULT 0,
+          latency_ms INTEGER NOT NULL DEFAULT 0,
+          order_id TEXT,
+          case_id TEXT,
+          resolution_status TEXT NOT NULL DEFAULT 'RESOLVED',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_outcomes_conv ON conversation_outcomes(conversation_id);
+      `)
+    },
+    down(db) {
+      db.exec(`
+        DROP TABLE IF EXISTS conversation_outcomes;
+        DROP TABLE IF EXISTS knowledge_candidates;
+        DROP TABLE IF EXISTS data_purge_registry;
+        DROP TABLE IF EXISTS customer_pii_vault;
+        DROP TABLE IF EXISTS sheet_import_buffer;
+        DROP TABLE IF EXISTS inbound_inbox;
+        DROP TABLE IF EXISTS consumed_tokens;
+        DROP TABLE IF EXISTS stock_movements;
+        DROP TABLE IF EXISTS stock_balance;
+      `)
+    },
+  },
 ]
 
 export function runMigrations(db) {
-  // Đảm bảo bảng _migrations tồn tại
   db.exec(`
     CREATE TABLE IF NOT EXISTS _migrations (
       version INTEGER PRIMARY KEY,

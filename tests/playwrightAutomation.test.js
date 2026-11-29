@@ -24,7 +24,7 @@ test('Playwright Automation - MetaBusinessSuiteAgent Shop Signature Detection', 
   assert.strictEqual(agent.isShopSignature('Dạ QuanNguyenS xin chào anh/chị!'), true)
   assert.strictEqual(agent.isShopSignature('Dạ QNS rất hân hạnh được phục vụ'), true)
   assert.strictEqual(agent.isShopSignature('Mình là trợ lý AI của QuanNguyenS'), true)
-  assert.strictEqual(agent.isShopSignature('Dạ bộ The Classic Set có giá 480.000đ'), true)
+  assert.strictEqual(agent.isShopSignature('Dạ bộ FELIZ SET có giá 698.000đ'), true)
   assert.strictEqual(agent.isShopSignature('Anh/chị cho em xin chiều cao cân nặng để tư vấn size theo chiều cao cân nặng nhé'), true)
 
   // 2. Tin nhắn của khách không được nhận nhầm là Shop

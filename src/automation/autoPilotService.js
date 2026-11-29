@@ -8,6 +8,8 @@ import path from 'node:path'
 
 /**
  * AutoPilotService - Dịch vụ điều phối tự động hóa 24/7 chạy nền
+ * Tích hợp Circuit Breaker tự động phục hồi (Auto-Recovery Half-Open -> Running)
+ * khi trình duyệt gặp sự cố đóng tab / crash.
  */
 export class AutoPilotService {
   constructor(options = {}) {
@@ -19,7 +21,7 @@ export class AutoPilotService {
     this.browserManager = new BrowserManager(options)
     this.metaAgent = new MetaBusinessSuiteAgent(options)
 
-    this.state = 'STOPPED' // STOPPED | STARTING | RUNNING | PAUSED | ERROR
+    this.state = 'STOPPED' // STOPPED | STARTING | RUNNING | PAUSED | WAITING_FOR_VERIFICATION | ERROR
     this.timer = null
     this.isCycleRunning = false
 
@@ -35,7 +37,7 @@ export class AutoPilotService {
     }
 
     this.hourlyReplyTimestamps = []
-    this.checkedSnippets = new Map() // Cooldown chống click lặp hội thoại không cần trả lời
+    this.checkedSnippets = new Map()
     this.consecutiveNotLoggedIn = 0
   }
 
@@ -68,9 +70,6 @@ export class AutoPilotService {
     } catch {}
   }
 
-  /**
-   * Kiểm tra giới hạn tốc độ (Rate Limit) gửi tin nhắn
-   */
   canSendRateLimit() {
     const now = Date.now()
     const oneHourAgo = now - 3600000
@@ -85,7 +84,7 @@ export class AutoPilotService {
   }
 
   /**
-   * Khởi chạy vòng lặp tự động hóa
+   * Khởi chạy hoặc Khôi phục vòng lặp tự động hóa (Reset Circuit Breaker nếu đang PAUSED/ERROR)
    */
   async start() {
     if (this.state === 'RUNNING' || this.state === 'STARTING') {
@@ -94,9 +93,12 @@ export class AutoPilotService {
     }
 
     this.state = 'STARTING'
-    console.log('🚀 [AUTOPILOT] Đang khởi động Playwright Auto-Pilot Service...')
+    this.stats.consecutiveErrors = 0
+    this.stats.lastError = null
+    console.log('🚀 [AUTOPILOT] Đang khởi động Playwright Auto-Pilot Service & Reset Circuit Breaker...')
 
     try {
+      await this.browserManager.close().catch(() => {})
       await this.browserManager.init()
       const page = await this.browserManager.getPage()
       await this.metaAgent.navigateToInbox(page)
@@ -112,8 +114,9 @@ export class AutoPilotService {
         })
       } else if (!loginCheck.isLoggedIn) {
         console.warn('⚠️ [AUTOPILOT CẢNH BÁO]:', loginCheck.reason)
-        console.warn('👉 Hãy chạy "npm run playwright:login" để đăng nhập tài khoản trước.')
+        console.warn('👉 Hãy chạy "npm run playwright:login" nếu cần đăng nhập lại tài khoản Meta.')
         this.state = 'RUNNING'
+        alertNotifier.clearAlert('AUTOPILOT_SYSTEM_ERROR')
       } else {
         this.state = 'RUNNING'
         alertNotifier.clearAlert()
@@ -123,9 +126,8 @@ export class AutoPilotService {
       this.stats.consecutiveErrors = 0
       this.saveState()
 
-      // Bắt đầu vòng lặp thăm dò liên tục
       this.scheduleNextCycle(1000)
-      console.log(`✅ [AUTOPILOT] Đã kích hoạt chạy nền liên tục (Tần suất quét: ${this.pollIntervalMs}ms).`)
+      console.log(`✅ [AUTOPILOT] Đã kích hoạt chạy nền liên tục (Trạng thái: ${this.state}, Tần suất quét: ${this.pollIntervalMs}ms).`)
 
       return this.getStatus()
     } catch (err) {
@@ -137,9 +139,6 @@ export class AutoPilotService {
     }
   }
 
-  /**
-   * Lên lịch cho chu kỳ tiếp theo (Duy trì liên tục cả khi đang đợi xác minh)
-   */
   scheduleNextCycle(delayMs = null) {
     if (this.state !== 'RUNNING' && this.state !== 'WAITING_FOR_VERIFICATION') return
 
@@ -148,7 +147,6 @@ export class AutoPilotService {
       this.timer = null
     }
 
-    // Khi đang chờ xác minh: thăm dò thụ động nhẹ nhàng mỗi 25 giây (không thao tác chuột/phím)
     if (this.state === 'WAITING_FOR_VERIFICATION') {
       this.timer = setTimeout(async () => {
         try {
@@ -164,7 +162,6 @@ export class AutoPilotService {
       return
     }
 
-    // Giả lập tần suất quét ngẫu nhiên tự nhiên của con người (+/- 1500ms)
     const baseDelay = delayMs !== null ? delayMs : this.pollIntervalMs
     const jitter = Math.floor(Math.random() * 3000) - 1500
     const delay = Math.max(4500, baseDelay + jitter)
@@ -190,7 +187,6 @@ export class AutoPilotService {
       return { skipped: true, reason: 'PREVIOUS_CYCLE_STILL_RUNNING' }
     }
 
-    // Kiểm tra Kill Switch
     if (killSwitch.isGlobalStopped() || !killSwitch.isChannelAllowed('playwright')) {
       return { skipped: true, reason: 'KILL_SWITCH_ACTIVE' }
     }
@@ -199,7 +195,6 @@ export class AutoPilotService {
     this.stats.totalCycles++
     this.stats.lastCycleAt = new Date().toISOString()
 
-    // Heartbeat log định kỳ mỗi 20 chu kỳ (~2 phút) để người vận hành an tâm
     if (this.stats.totalCycles === 1 || this.stats.totalCycles % 20 === 0) {
       console.log(
         `💓 [AUTOPILOT VẬN HÀNH 24/7] Chu kỳ #${this.stats.totalCycles} (${new Date().toLocaleTimeString('vi-VN')}): Đang tích cực giám sát Hộp thư Meta... Trạng thái: ${this.state}`
@@ -212,7 +207,6 @@ export class AutoPilotService {
 
       const loginCheck = await this.metaAgent.checkLoginStatus(page)
 
-      // ── PHÁT HIỆN YÊU CẦU XÁC MINH META (CHECKPOINT / 2FA) ────────────────
       if (loginCheck.isCheckpoint) {
         this.state = 'WAITING_FOR_VERIFICATION'
         this.saveState()
@@ -226,12 +220,8 @@ export class AutoPilotService {
         return { skipped: true, reason: 'WAITING_FOR_HUMAN_VERIFICATION', details: loginCheck }
       }
 
-      // Nếu trước đó đang chờ xác minh mà nay đã đăng nhập thành công
       if (this.state === 'WAITING_FOR_VERIFICATION' && loginCheck.isLoggedIn) {
-        console.log('\n🎉 ==============================================================================')
-        console.log('🎉 [XÁC MINH META THÀNH CÔNG] Đã nhận diện phiên đăng nhập hợp lệ trở lại!')
-        console.log('🚀 AI Agent đã tự động mở băng và tiếp tục chăm sóc khách hàng 24/7 bình thường.')
-        console.log('==============================================================================\n')
+        console.log('\n🎉 [XÁC MINH META THÀNH CÔNG] Đã nhận diện phiên đăng nhập hợp lệ trở lại!')
         this.state = 'RUNNING'
         this.stats.consecutiveErrors = 0
         this.consecutiveNotLoggedIn = 0
@@ -249,6 +239,10 @@ export class AutoPilotService {
             details: loginCheck,
           })
         }
+        // Trình duyệt vẫn mở bình thường, reset consecutiveErrors để không kích hoạt nhầm Circuit Breaker
+        this.stats.consecutiveErrors = 0
+        this.stats.lastError = null
+        alertNotifier.clearAlert('AUTOPILOT_SYSTEM_ERROR')
         this.saveState()
         return { skipped: true, reason: 'NOT_LOGGED_IN', details: loginCheck }
       }
@@ -256,7 +250,6 @@ export class AutoPilotService {
       this.consecutiveNotLoggedIn = 0
       alertNotifier.clearAlert()
 
-      // 1. Quét cuộc hội thoại đang mở hiện tại
       let processedCurrent = null
       if (this.canSendRateLimit()) {
         processedCurrent = await this.metaAgent.processCurrentConversation(page, {
@@ -267,11 +260,8 @@ export class AutoPilotService {
           this.recordReplySent()
           this.stats.lastCustomerProcessed = processedCurrent.customerName
         }
-      } else {
-        console.warn('⚠️ [AUTOPILOT RATE LIMIT] Đã đạt giới hạn tối đa số tin nhắn/giờ. Tạm dừng gửi.')
       }
 
-      // 2. Quét danh sách các hội thoại chưa đọc hoặc khách nhắn cuối ở thanh bên
       const conversationList = await this.metaAgent.scanConversationList(page)
       const nowMs = Date.now()
       const pendingList = conversationList.filter((c) => {
@@ -279,7 +269,7 @@ export class AutoPilotService {
         if (!c.awaitingReply) return false
         const key = `${c.customerName || c.index}::${c.previewLine || c.snippet}`
         const lastChecked = this.checkedSnippets.get(key)
-        return !lastChecked || nowMs - lastChecked > 300000 // Kiểm tra lại sau 5 phút nếu snippet không đổi
+        return !lastChecked || nowMs - lastChecked > 300000
       })
 
       if (pendingList.length > 0 && this.canSendRateLimit()) {
@@ -291,9 +281,6 @@ export class AutoPilotService {
           this.checkedSnippets.delete(firstKey)
         }
 
-        console.log(
-          `📬 [AUTOPILOT] Phát hiện ${pendingList.length} hội thoại chờ xử lý (Ưu tiên: "${target.customerName || target.snippet}"). Đang mở...`
-        )
         await this.metaAgent.selectConversationByIndex(page, target.index, target.selector || null)
         await page.waitForTimeout(1500)
 
@@ -308,6 +295,7 @@ export class AutoPilotService {
       }
 
       this.stats.consecutiveErrors = 0
+      this.stats.lastError = null
       this.saveState()
       return {
         success: true,
@@ -320,26 +308,37 @@ export class AutoPilotService {
       this.stats.consecutiveErrors++
       this.stats.lastError = err.message
       this.saveState()
-      console.error(`⚠️ [AUTOPILOT LỖI CHU KỲ #${this.stats.totalCycles}]:`, err.message)
+      console.error(`⚠️ [AUTOPILOT LỖI CHU KỲ #${this.stats.totalCycles} (Liên tiếp: ${this.stats.consecutiveErrors})]:`, err.message)
 
-      // TỰ PHỤC HỒI LIÊN TỤC: Khi gặp lỗi ngữ cảnh/trình duyệt crash, tự động khởi động lại trình duyệt
-      if (this.stats.consecutiveErrors >= 3) {
-        console.warn('🔄 [AUTOPILOT SELF-HEALING] Tự động hồi phục và khởi tạo lại trình duyệt ngầm...')
+      // TỰ PHỤC HỒI NGAY LẬP TỨC KHI TAB/BROWSER BỊ ĐÓNG HOẶC ĐẠT 2 LỖI LIÊN TIẾP
+      const isClosedError = /closed|crashed|disconnected|target/i.test(err.message)
+      if (isClosedError || this.stats.consecutiveErrors >= 2) {
+        console.warn('🔄 [AUTOPILOT SELF-HEALING] Đang dọn lock và khởi tạo lại trình duyệt Chromium sạch...')
         try {
           await this.browserManager.close().catch(() => {})
-          await new Promise((r) => setTimeout(r, 4000))
+          this.browserManager.cleanStaleProfileLocks()
+          await new Promise((r) => setTimeout(r, 2500))
           await this.browserManager.init()
           this.stats.consecutiveErrors = 0
-          console.log('✅ [AUTOPILOT SELF-HEALING] Đã tái khởi động trình duyệt thành công!')
+          this.stats.lastError = null
+          alertNotifier.clearAlert('AUTOPILOT_SYSTEM_ERROR')
+          this.saveState()
+          console.log('✅ [AUTOPILOT SELF-HEALING] Đã tái khởi động trình duyệt Chromium thành công và xóa lỗi Circuit Breaker!')
         } catch (recoverErr) {
           console.error('❌ [AUTOPILOT SELF-HEALING] Lỗi tái khởi động:', recoverErr.message)
           if (this.stats.consecutiveErrors >= 5) {
-            await alertNotifier.sendCriticalAlert({
-              code: 'AUTOPILOT_SYSTEM_ERROR',
-              title: 'Lỗi hệ thống Auto-Pilot không thể tự phục hồi',
-              message: `Auto-Pilot gặp ${this.stats.consecutiveErrors} lỗi liên tiếp: ${recoverErr.message}`,
-              details: { consecutiveErrors: this.stats.consecutiveErrors, lastError: recoverErr.message },
-            })
+            // Chuyển sang PAUSED tạm thời nhưng đặt hẹn giờ tự động thử phục hồi sau 60 giây (Half-Open Circuit Breaker)
+            this.state = 'PAUSED'
+            this.saveState()
+            const autoResumeTimer = setTimeout(() => {
+              if (this.state === 'PAUSED') {
+                console.log('🔄 [CIRCUIT BREAKER HALF-OPEN] Tự động thử khôi phục lại AutoPilot sau thời gian nghỉ...')
+                this.start().catch(() => {})
+              }
+            }, 60000)
+            if (autoResumeTimer && typeof autoResumeTimer.unref === 'function') {
+              autoResumeTimer.unref()
+            }
           }
         }
       }
@@ -350,9 +349,6 @@ export class AutoPilotService {
     }
   }
 
-  /**
-   * Tạm dừng dịch vụ
-   */
   pause() {
     this.state = 'PAUSED'
     if (this.timer) {
@@ -364,9 +360,6 @@ export class AutoPilotService {
     return this.getStatus()
   }
 
-  /**
-   * Dừng hẳn và đóng trình duyệt
-   */
   async stop() {
     this.state = 'STOPPED'
     if (this.timer) {
@@ -379,17 +372,12 @@ export class AutoPilotService {
     return this.getStatus()
   }
 
-  /**
-   * Xem trạng thái sức khỏe và thông số vận hành (Đồng bộ thời gian thực giữa các tiến trình)
-   */
   getStatus() {
-    // Nếu tiến trình hiện tại là Web Server (state=STOPPED), đọc trạng thái thời gian thực từ Worker chạy ngầm
     if (this.stateFilePath && this.state === 'STOPPED' && fs.existsSync(this.stateFilePath)) {
       try {
         const fileContent = fs.readFileSync(this.stateFilePath, 'utf8')
         const fileState = JSON.parse(fileContent)
         const updatedMs = new Date(fileState.updatedAt).getTime()
-        // Nếu file được Worker cập nhật trong vòng 30 giây gần nhất
         if (Date.now() - updatedMs < 30000) {
           return { ...fileState, isLiveWorker: true }
         }
@@ -416,5 +404,4 @@ export class AutoPilotService {
   }
 }
 
-// Singleton instance
 export const autoPilotService = new AutoPilotService()

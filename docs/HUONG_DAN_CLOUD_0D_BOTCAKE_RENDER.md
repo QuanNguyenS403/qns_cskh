@@ -35,8 +35,8 @@ Làm thao tác này cho trang **QuanNguyenS** (và làm tương tự 1 lần cho
      ```json
      {
        "psid": "{{psid}}",
-       "full_name": "{{full_name}}",
-       "text": "{{last_input_text}}",
+       "full_name": "{{user_full_name}}",
+       "text": "{{last_text_input}}",
        "platform": "messenger"
      }
      ```

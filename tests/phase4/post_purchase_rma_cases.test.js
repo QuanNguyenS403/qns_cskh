@@ -19,7 +19,7 @@ describe('PHASE 4: Post-Purchase, Cases, RMA, Tracking & Promises (Gates T23–T
 
     // Tạo sẵn 1 đơn hàng kiểm thử
     const quote = PricingService.calculateQuote(db, {
-      items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+      items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
     })
     const prep = OrderService.prepareOrder(db, {
       quoteId: quote.quote_id,
@@ -70,17 +70,17 @@ describe('PHASE 4: Post-Purchase, Cases, RMA, Tracking & Promises (Gates T23–T
     })
 
     it('X24: Đổi size nhưng size thay thế hết hàng -> Không tự tiện đổi mẫu, đưa lựa chọn thực tế', () => {
-      // Yêu cầu đổi sang Stillwater size M (size M của Stillwater trong catalog là hết hàng)
+      // Yêu cầu đổi sang Galaxia size L (size L không có trong catalog)
       const rma = CaseService.prepareReturnExchange(db, {
         orderId: testOrderId,
         customerPhone: testPhone,
         reasonType: 'SIZE_EXCHANGE',
-        replacementSku: 'QNS-STILLWATER-SET',
-        requestedSize: 'M',
+        replacementSku: 'GALAXIA-SET',
+        requestedSize: 'L',
       })
 
       assert.strictEqual(rma.status, 'SIZE_OUT_OF_STOCK')
-      assert.strictEqual(rma.requested_size, 'M')
+      assert.strictEqual(rma.requested_size, 'L')
       assert.ok(rma.message.includes('tạm hết hàng'))
       assert.ok(rma.message.includes('(1) Chờ đợt hàng mới, (2) Đổi sang mẫu khác bằng giá, hoặc (3) Trả hàng hoàn tiền'))
     })
@@ -107,7 +107,7 @@ describe('PHASE 4: Post-Purchase, Cases, RMA, Tracking & Promises (Gates T23–T
       const refundRes = CaseService.prepareRefund(db, {
         orderId: testOrderId,
         customerPhone: testPhone,
-        refundAmount: 390000,
+        refundAmount: 698000,
         destinationAccount: {
           accountNo: '9999888877',
           bankId: 'VCB',
@@ -125,7 +125,7 @@ describe('PHASE 4: Post-Purchase, Cases, RMA, Tracking & Promises (Gates T23–T
       const refundRes = CaseService.prepareRefund(db, {
         orderId: testOrderId,
         customerPhone: testPhone,
-        refundAmount: 390000,
+        refundAmount: 698000,
         destinationAccount: {
           accountNo: '0988888888',
           bankId: 'MBBank',
@@ -136,7 +136,7 @@ describe('PHASE 4: Post-Purchase, Cases, RMA, Tracking & Promises (Gates T23–T
 
       assert.strictEqual(refundRes.status, 'SUCCEEDED')
       assert.ok(refundRes.refund_id.startsWith('REF-'))
-      assert.strictEqual(refundRes.amount, 390000)
+      assert.strictEqual(refundRes.amount, 698000)
     })
   })
 

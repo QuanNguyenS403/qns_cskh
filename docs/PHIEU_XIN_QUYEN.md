@@ -19,6 +19,7 @@ Trong commit ban đầu `27324f3` trên GitHub repository công khai/nội bộ,
 | 5 | `THREADS_ACCESS_TOKEN` | Threads API | **TRUNG BÌNH** | Thu hồi và cấp lại token từ Threads App Dashboard. |
 | 6 | `ADMIN_SECRET` / `CSKH_ADMIN_SECRET` | Hệ thống CSKH nội bộ | **RẤT CAO** | Đổi sang chuỗi ngẫu nhiên có độ dài tối thiểu 32 ký tự bảo mật (dùng `crypto.randomBytes(32).toString('hex')`). |
 | 7 | `GOOGLE_SHEET_WEBHOOK_SECRET` | Google Sheets Apps Script | **CAO** | Đổi sang chuỗi bảo mật ngẫu nhiên và cập nhật đồng thời trong Apps Script code. |
+| 8 | `SHIPPING_CARRIER_TOKEN` | GHTK / GHN / Viettel Post | **RẤT CAO** | Chuỗi mẫu `CB70017EF1D541671B9D070CD5812C02` đã được loại bỏ khỏi `src/config/env.js` và `src/shipping/shippingService.js`, đưa vào danh sách chặn `INSECURE_DEFAULT_SECRETS` ngày **28/11/2026**. Thu hồi trên cổng đối tác vận chuyển và chỉ nạp khóa mới qua biến môi trường bí mật. |
 
 ---
 

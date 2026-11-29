@@ -23,30 +23,30 @@ describe('PHASE 6: Master Benchmark & Evaluation Suite (T01–T42 + X01–X32 Fu
 
   describe('Comprehensive Gate Verifications (T01–T42)', () => {
     it('T01 & T02 & T03 & T04: Catalog, Physical Specs & Care Labels', () => {
-      const avail = InventoryService.checkAvailability(db, { sku: 'QNS-DAYBREAK-SET', size: 'S' })
+      const avail = InventoryService.checkAvailability(db, { sku: 'FELIZ-SET', size: 'S' })
       assert.strictEqual(avail.available, true)
 
-      const outOfStock = InventoryService.checkAvailability(db, { sku: 'QNS-STILLWATER-SET', size: 'M' })
+      const outOfStock = InventoryService.checkAvailability(db, { sku: 'GALAXIA-SET', size: 'L' })
       assert.strictEqual(outOfStock.available, false)
     })
 
     it('T05 & T08: Server-side Integer Pricing & Freeship evaluated after discount', () => {
-      // 2 sets @ 390k = 780k. 5% transfer discount = 39k -> 741k > 500k -> Freeship
+      // 1 set FELIZ @ 698k. 5% transfer discount = 34.9k -> 663.1k >= 500k -> Freeship
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', quantity: 2 }],
+        items: [{ sku: 'FELIZ-SET', quantity: 1 }],
         paymentMethod: 'bank_transfer',
       })
       assert.strictEqual(quote.status, 'SUCCEEDED')
-      assert.strictEqual(quote.subtotal, 780000)
-      assert.strictEqual(quote.discount, 39000)
+      assert.strictEqual(quote.subtotal, 698000)
+      assert.strictEqual(quote.discount, 34900)
       assert.strictEqual(quote.shipping_fee, 0)
-      assert.strictEqual(quote.total, 741000)
+      assert.strictEqual(quote.total, 663100)
       assert.strictEqual(Number.isInteger(quote.total), true)
     })
 
     it('T06 & T07: Currency VND and Expired Quote handling', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', quantity: 1 }],
       })
       assert.strictEqual(quote.currency, 'VND')
 
@@ -61,7 +61,7 @@ describe('PHASE 6: Master Benchmark & Evaluation Suite (T01–T42 + X01–X32 Fu
 
     it('T11 & T12 & T41: Reservation TTL & Single-use HMAC confirmation token', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prep = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -89,7 +89,7 @@ describe('PHASE 6: Master Benchmark & Evaluation Suite (T01–T42 + X01–X32 Fu
 
     it('T13 & T14 & T15 & T16: Payment reconciliation idempotency, underpaid, overpaid, and canceled', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prep = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -133,7 +133,7 @@ describe('PHASE 6: Master Benchmark & Evaluation Suite (T01–T42 + X01–X32 Fu
 
     it('T21 & T22: Object level auth & Warehouse lock', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prep = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -173,7 +173,7 @@ describe('PHASE 6: Master Benchmark & Evaluation Suite (T01–T42 + X01–X32 Fu
 
     it('T42: Đơn có chính sách cũ bảo vệ quyền lợi cam kết theo snapshot', () => {
       const quote = PricingService.calculateQuote(db, {
-        items: [{ sku: 'QNS-DAYBREAK-SET', size: 'S', quantity: 1 }],
+        items: [{ sku: 'FELIZ-SET', size: 'S', quantity: 1 }],
       })
       const prep = OrderService.prepareOrder(db, {
         quoteId: quote.quote_id,
@@ -207,7 +207,7 @@ describe('PHASE 6: Master Benchmark & Evaluation Suite (T01–T42 + X01–X32 Fu
 
     it('X21: Khách cần nhận gấp trước ngày cụ thể -> Nói dự kiến, nêu khả năng thật, không cam kết mù quáng', async () => {
       const res = await orchestrator.processMessage({
-        text: 'Set sọc hồng mình cần nhận gấp trước thứ Bảy có chắc chắn được không?',
+        text: 'Set màu đỏ Feliz mình cần nhận gấp trước thứ Bảy có chắc chắn được không?',
       })
       assert.ok(res.customer_message.includes('dự kiến'))
       assert.strictEqual(res.emotion_signal, 'rushed')

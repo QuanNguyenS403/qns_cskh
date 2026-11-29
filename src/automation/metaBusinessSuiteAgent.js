@@ -34,29 +34,34 @@ export class MetaBusinessSuiteAgent {
       lower.startsWith('quannguyens xin chào') ||
       lower.startsWith('mình là trợ lý ai') ||
       lower.includes('hệ thống ai cskh vừa được cập nhật') ||
-      lower.includes('the classic set') ||
-      lower.includes('the café look') ||
-      lower.includes('the evening edit') ||
+      lower.includes('feliz set') ||
+      lower.includes('galaxia set') ||
+      lower.includes('blanca set') ||
       lower.includes('tư vấn size theo chiều cao cân nặng') ||
       lower.includes('chào bạn! mình là trợ lý')
     )
   }
 
   /**
-   * Điều hướng đến trang hộp thư Meta Business Suite
+   * Điều hướng đến trang hộp thư Meta Business Suite (Chống lỗi Target closed khi trang đang chuyển hướng)
    */
   async navigateToInbox(page, targetUrl = null) {
+    if (!page || page.isClosed()) {
+      throw new Error('Target page has been closed before navigation')
+    }
     const url = targetUrl || this.inboxUrl
     const currentUrl = page.url()
     if (!currentUrl.includes('/latest/inbox')) {
       console.log(`🌐 [PLAYWRIGHT] Đang điều hướng đến Hộp thư Meta: ${url}`)
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
       await page
-        .locator('div[role="textbox"][contenteditable="true"], div[contenteditable="true"]')
+        .locator('div[role="textbox"][contenteditable="true"], div[contenteditable="true"], div[role="main"], input[name="email"]')
         .first()
-        .waitFor({ state: 'visible', timeout: 15000 })
+        .waitFor({ state: 'visible', timeout: 12000 })
         .catch(() => {})
-      await page.waitForTimeout(2500)
+      if (!page.isClosed()) {
+        await page.waitForTimeout(1500).catch(() => {})
+      }
     }
   }
 
@@ -323,9 +328,9 @@ export class MetaBusinessSuiteAgent {
       'dạ qns',
       'quannguyens xin chào',
       'mình là trợ lý ai',
-      'the classic set',
-      'the café look',
-      'the evening edit',
+      'feliz set',
+      'galaxia set',
+      'blanca set',
       'tư vấn size theo chiều cao cân nặng',
     ])
   }

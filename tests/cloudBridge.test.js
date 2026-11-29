@@ -39,7 +39,7 @@ test('Cloud Bridge - Botcake, AhaChat, and ManyChat Live HTTP Endpoints', async 
       body: JSON.stringify({
         psid: 'bc_fb_user_001',
         full_name: 'Lan Anh',
-        last_input_text: 'Set Daybreak giá bao nhiêu shop ơi?',
+        last_input_text: 'Set Feliz giá bao nhiêu shop ơi?',
         platform: 'messenger',
       }),
     })
@@ -47,7 +47,7 @@ test('Cloud Bridge - Botcake, AhaChat, and ManyChat Live HTTP Endpoints', async 
     const bcData = await bcRes.json()
     assert.strictEqual(bcData.success, true)
     assert.ok(Array.isArray(bcData.messages) && bcData.messages.length >= 1)
-    assert.ok(bcData.messages[0].text.includes('390.000'))
+    assert.ok(bcData.messages[0].text.includes('698.000'))
     assert.strictEqual(bcData.ai_reply, bcData.customer_message)
 
     // 2. AhaChat GET Query JSON API (Instagram Direct)

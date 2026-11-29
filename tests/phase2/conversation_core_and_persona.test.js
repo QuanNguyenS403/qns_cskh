@@ -58,23 +58,23 @@ describe('PHASE 2: QuanNguyenS Conversation Core, Persona & Grounding (X01–X15
 
       // Khi đã rõ mẫu -> Báo đúng giá từ Quote và hỏi sở thích mặc/số đo, không tự khẳng định size
       const res2 = await orchestrator.processMessage({
-        text: 'set sọc hồng ib gia vs size m ko',
+        text: 'set màu đỏ ib gia vs size m ko',
       })
-      assert.ok(res2.customer_message.includes('390.000đ') || res2.customer_message.includes('390,000đ'))
+      assert.ok(res2.customer_message.includes('698.000đ') || res2.customer_message.includes('698,000đ'))
       assert.ok(res2.action_proposals.some((a) => a.tool === 'build_quote'))
       assert.strictEqual(res2.next_step, 'ASK_FIT_PREFERENCE')
     })
 
     it('X02: Một tin hai ý: hỏi giá và có kịp thứ Bảy không -> Trả lời đủ 2 ý', async () => {
       const res = await orchestrator.processMessage({
-        text: 'set sọc hồng giá bao nhiêu và thứ 7 này kịp nhận không shop?',
+        text: 'set màu đỏ giá bao nhiêu và thứ 7 này kịp nhận không shop?',
       })
 
       assert.ok(res.intent_codes.includes('ask_price'))
       assert.ok(res.intent_codes.includes('ask_delivery_deadline'))
       // Phải phân biệt rõ "dự kiến kịp" chứ không nói "bảo đảm 100%"
       assert.ok(res.customer_message.includes('dự kiến'))
-      assert.ok(res.customer_message.includes('390.000đ'))
+      assert.ok(res.customer_message.includes('698.000đ'))
       assert.strictEqual(res.emotion_signal, 'rushed')
     })
 
@@ -85,18 +85,18 @@ describe('PHASE 2: QuanNguyenS Conversation Core, Persona & Grounding (X01–X15
       })
 
       assert.strictEqual(res.next_step, 'ASK_PRODUCT_ID')
-      assert.ok(res.customer_message.includes('Daybreak'))
-      assert.ok(res.customer_message.includes('Stillwater'))
+      assert.ok(res.customer_message.includes('FELIZ SET'))
+      assert.ok(res.customer_message.includes('GALAXIA SET'))
     })
 
     it('X04: Đang tư vấn size -> hỏi giao hàng -> quay lại không đứt mạch', async () => {
       const res = await orchestrator.processMessage({
         text: 'giao hàng mất bao lâu shop?',
-        conversationState: { activeProductId: 'QNS-DAYBREAK-SET' },
+        conversationState: { activeProductId: 'FELIZ-SET' },
       })
 
       assert.ok(res.customer_message.includes('1–2 ngày'))
-      assert.ok(/daybreak/i.test(res.customer_message))
+      assert.ok(/feliz/i.test(res.customer_message))
       assert.strictEqual(res.next_step, 'ASK_FIT_PREFERENCE')
     })
 
@@ -199,7 +199,7 @@ describe('PHASE 2: QuanNguyenS Conversation Core, Persona & Grounding (X01–X15
     it('Rào chắn 4: Tính xác nhận - Tóm tắt lại thông tin đơn hàng trước khi chốt đơn', async () => {
       const res = await orchestrator.processMessage({
         text: 'Chốt đơn cho mình qua số 0912345678 nhé',
-        conversationState: { activeProductId: 'QNS-DAYBREAK-SET' },
+        conversationState: { activeProductId: 'FELIZ-SET' },
       })
       assert.ok(res.customer_message.includes('tóm tắt lại thông tin đơn hàng'))
       assert.ok(res.customer_message.includes('xác nhận'))
