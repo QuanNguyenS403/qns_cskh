@@ -83,6 +83,9 @@ services:
         value: "false"
 
       # ── Tự động hóa chăm sóc vòng đời ────────────────────────────────────
+      # Botcake Cloud Bridge là kênh duy nhất trả lời DM; tắt trả lời trực tiếp từ Meta Webhook để không gửi trùng
+      - key: META_DIRECT_REPLY_ENABLED
+        value: "false"
       - key: OUTBOUND_ENABLED
         value: "true"
       - key: QUIET_HOURS_ENABLED

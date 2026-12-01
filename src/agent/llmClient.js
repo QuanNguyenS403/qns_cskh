@@ -83,8 +83,8 @@ export class LLMClient {
       },
       contents,
       generationConfig: {
-        temperature: 0.65, // Giúp câu trả lời tự nhiên, có hồn, cảm xúc ấm áp như người thật
-        maxOutputTokens: 8192,
+        temperature: 0.45, // Ổn định, bám dữ liệu, vẫn tự nhiên và ấm áp
+        maxOutputTokens: 4096,
         responseMimeType: 'application/json',
       },
     }

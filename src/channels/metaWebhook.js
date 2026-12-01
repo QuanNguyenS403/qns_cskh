@@ -199,6 +199,12 @@ export async function handleMetaWebhookPost(req, res, orchestratorHandler = null
   if (orchestratorHandler && acceptedEvents.length > 0) {
     for (const item of acceptedEvents) {
       try {
+        // Đánh dấu job đang xử lý (lease 5 phút) để worker nền không chạy chồng lên
+        try {
+          const leaseUntil = new Date(Date.now() + 5 * 60 * 1000).toISOString()
+          db.prepare(`UPDATE jobs SET status = 'RUNNING', lease_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'READY'`)
+            .run(leaseUntil, new Date().toISOString(), item.jobId)
+        } catch {}
         await orchestratorHandler(item.inbound, item)
         const doneAt = new Date().toISOString()
         try {

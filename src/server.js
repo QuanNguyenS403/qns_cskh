@@ -339,6 +339,14 @@ app.post('/api/webhook/meta', webhookLimiter, async (req, res) => {
         return
       }
 
+      // Chống 2 bot cùng trả lời: ở production, DM Messenger/Instagram do Botcake (Cloud Bridge) phụ trách duy nhất.
+      const isDirectMessageSurface =
+        inboundMessage.surfaceType === 'messenger_dm' || inboundMessage.surfaceType === 'instagram_dm'
+      if (!config.META_DIRECT_REPLY_ENABLED && !isTestRuntime && isDirectMessageSurface) {
+        console.log('ℹ️ [META DIRECT REPLY DISABLED] Đã ghi nhận tin, nhường Botcake Cloud Bridge trả lời để tránh gửi trùng.')
+        return
+      }
+
       const lastCustomerInteractionAt = inboundMessage.occurredAt || new Date().toISOString()
       const replyTargetId = inboundMessage.replyToThreadId || inboundMessage.channelConversationId || inboundMessage.channelSenderId
       const outboxKey = `meta_out:${inboundMessage.channel}:${inboundMessage.messageId || Date.now()}`
@@ -355,6 +363,11 @@ app.post('/api/webhook/meta', webhookLimiter, async (req, res) => {
         },
         idempotencyKey: outboxKey,
       })
+
+      // Chiếm quyền gửi nguyên tử: nếu trùng hoặc worker nền đã chiếm trước thì KHÔNG gửi lần nữa
+      if (enqueued.isDuplicate || !outbox.claimMessageById(enqueued.id)) {
+        return
+      }
 
       let sendRes = { sent: false }
       if (inboundMessage.channel === 'messenger') {

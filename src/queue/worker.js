@@ -57,7 +57,7 @@ export class QueueWorker {
    */
   async processOutboxBatch(limit = 10, fetchImpl = globalThis.fetch) {
     const outbox = new OutboxService(this.db)
-    const pendingList = outbox.fetchPendingMessages(limit)
+    const pendingList = outbox.claimPendingMessages(limit)
     const results = []
 
     for (const item of pendingList) {

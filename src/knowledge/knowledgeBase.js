@@ -8,7 +8,7 @@
  *   khan hiếm giả "chỉ còn 2 set cuối", hoặc nhận nhầm vải lụa Satin 19-22 momme) theo Master Plan §2 P0 & §6.
  */
 
-import { CATALOG } from '../catalog/products.js'
+import { CATALOG, buildCatalogPromptContext } from '../catalog/products.js'
 
 // Bảng từ đồng nghĩa thực tế trong ngành thời trang / pijama Việt Nam
 const SYNONYMS = {
@@ -348,6 +348,15 @@ export class KnowledgeBase {
 
     const allDocs = [...KNOWLEDGE_DOCS]
 
+    allDocs.push({
+      doc_id: 'catalog_overview_all_products',
+      version: 'v1.0',
+      category: 'product',
+      title: 'Tổng quan toàn bộ mẫu pijama QuanNguyenS: giá, màu, tình trạng, bảng size S M',
+      tags: ['mau', 'xem mau', 'dep', 'pijama', 'bo suu tap', 'con mau nao', 'san pham', 'gia', 'size', 'feliz', 'galaxia', 'blanca', 'chieu cao', 'can nang'],
+      content: buildCatalogPromptContext(),
+    })
+
     for (const p of CATALOG) {
       allDocs.push({
         doc_id: `product_spec_${p.sku}`,
@@ -355,10 +364,12 @@ export class KnowledgeBase {
         category: 'product',
         title: `${p.name} - ${p.subtitle}`,
         sku: p.sku,
-        tags: [p.sku.toLowerCase(), p.name.toLowerCase(), p.slug, 'vai', 'thong so', 'gia'],
+        tags: [p.sku.toLowerCase(), p.name.toLowerCase(), p.slug, 'vai', 'thong so', 'gia', 'mau', 'pijama', 'size', 'san pham'],
         content: `
           Sản phẩm: ${p.name} (${p.sku})
           Mô tả: ${p.subtitle}
+          Màu: ${p.colorSummary}. Thiết kế: ${p.designHighlights}
+          Tình trạng: ${p.availabilityNote}
           Giá niêm yết: ${p.price.toLocaleString('vi-VN')} VND
           Thành phần: ${p.composition}
           Xuất xứ vải: ${p.fabricOrigin ? p.fabricOrigin : 'Chưa công bố chi tiết nguồn dệt; sợi tự nhiên chuẩn OEKO-TEX Standard 100'}
@@ -366,6 +377,9 @@ export class KnowledgeBase {
           Độ dày: ${p.thicknessRating} · Độ xuyên thấu: ${p.sheernessRating} · Co giãn: ${p.stretch}
           Giới hạn vật lý: ${p.limitations}
           Nhãn giặt: ${p.careLabels.map((c) => c.text).join('; ')}
+          Bảng size cơ thể: S ${JSON.stringify(p.sizeChart.bodyMeasurements.S)}; M ${JSON.stringify(p.sizeChart.bodyMeasurements.M)}
+          Số đo thành phẩm: S ${JSON.stringify(p.sizeChart.garmentMeasurements.S)}; M ${JSON.stringify(p.sizeChart.garmentMeasurements.M)}
+          Link xem ảnh: ${p.productUrl}
         `.trim(),
       })
     }

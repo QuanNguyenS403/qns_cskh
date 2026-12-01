@@ -71,6 +71,12 @@ export const CATALOG = [
     },
 
     limitations: 'Phom suông thoải mái. Vải dệt thoi sợi tự nhiên không co giãn nên cần chọn đúng bảng đo theo số đo thực tế.',
+
+    colorSummary: 'Đỏ (đỏ ruby trầm)',
+    designHighlights: 'Cổ bẻ notch cổ điển, viền tương phản đỏ chạy dọc ve áo, cổ tay và miệng túi; phom suông châu Âu; quần ống suông thẳng',
+    availabilityNote: 'Có sẵn, size S và M',
+    productUrl: 'https://www.quannguyens.com/san-pham/feliz-set',
+    imageUrl: 'https://www.quannguyens.com/images/classic-set-red-main.jpg',
   },
 
   {
@@ -133,6 +139,12 @@ export const CATALOG = [
     },
 
     limitations: 'Màu Caro Navy tối màu, nên giặt riêng trong lần giặt đầu tiên; không ngâm bột giặt có chất tẩy mạnh.',
+
+    colorSummary: 'Caro Navy (xanh navy kẻ caro mờ)',
+    designHighlights: 'Cổ V thanh lịch viền trắng tương phản; phom rộng thoải mái; quần ống suông cạp chun, có túi',
+    availabilityNote: 'Có sẵn, size S và M',
+    productUrl: 'https://www.quannguyens.com/san-pham/galaxia-set',
+    imageUrl: 'https://www.quannguyens.com/images/classic-set-navy-main.jpg',
   },
 
   {
@@ -199,6 +211,12 @@ export const CATALOG = [
     },
 
     limitations: 'Phiên bản giới hạn hàng đặt trước (Pre-order 7–10 ngày làm việc). Chất vải 190 GSM đầm mượt sang trọng.',
+
+    colorSummary: 'Trắng tinh khôi',
+    designHighlights: 'Cổ bẻ notch nhã nhặn; phom suông buông rủ tự nhiên kiểu châu Âu',
+    availabilityNote: 'Hàng đặt trước, giao dự kiến 7–10 ngày làm việc, size S và M',
+    productUrl: 'https://www.quannguyens.com/san-pham/blanca-set',
+    imageUrl: 'https://www.quannguyens.com/images/blanca-set-white-main.jpg',
   },
 ]
 
@@ -239,4 +257,32 @@ export function searchCatalog({ keyword = null, maxPrice = null, size = null }) 
 
     return true
   })
+}
+
+
+/**
+ * Tóm tắt đầy đủ danh mục 3 sản phẩm + bảng size để nhúng thẳng vào System Prompt của AI,
+ * đảm bảo AI luôn biết TOÀN BỘ mẫu của shop (không phụ thuộc kết quả tìm kiếm Knowledge Base).
+ */
+export function buildCatalogPromptContext() {
+  return CATALOG.map((p) => {
+    const body = p.sizeChart?.bodyMeasurements || {}
+    const garment = p.sizeChart?.garmentMeasurements || {}
+    const sizeLines = ['S', 'M']
+      .filter((s) => body[s])
+      .map((s) => {
+        const b = body[s]
+        const g = garment[s] || {}
+        const chest = g.chest || (g.chestWidthFlat ? `ngang ngực trải phẳng ${g.chestWidthFlat}` : null)
+        return `${s}: khách ${b.height}, ${b.weight}, ngực ${b.chest}, eo ${b.waist}; áo dài ${g.shirtLength || '-'}, ngực áo ${chest || '-'}, quần dài ${g.pantsLength || '-'}`
+      })
+    return [
+      `- ${p.name} (${p.sku}) - ${p.price.toLocaleString('vi-VN')}đ - ${p.badge}`,
+      `  Màu: ${p.colorSummary}. Thiết kế: ${p.designHighlights}.`,
+      `  Tình trạng: ${p.availabilityNote}.`,
+      `  Thành phần vải: ${p.composition}.`,
+      `  Bảng size -> ${sizeLines.join(' | ')}`,
+      `  Xem ảnh & đặt hàng: ${p.productUrl}`,
+    ].join('\n')
+  }).join('\n')
 }

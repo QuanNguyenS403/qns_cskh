@@ -220,4 +220,10 @@ export const config = {
 
   // Cloud 0d Bridge (Botcake / AhaChat / ManyChat -> Render Cloud 24/7)
   CLOUD_BRIDGE_TOKEN: process.env.CLOUD_BRIDGE_TOKEN || '',
+
+  // Gửi trả lời trực tiếp từ Meta Webhook (/api/webhook/meta). Mặc định TẮT ở production để Botcake là kênh duy nhất
+  // trả lời DM, chặn tuyệt đối hiện tượng 2 bot cùng trả lời 1 tin nhắn.
+  META_DIRECT_REPLY_ENABLED: isTestRuntime
+    ? process.env.META_DIRECT_REPLY_ENABLED !== 'false'
+    : process.env.META_DIRECT_REPLY_ENABLED === 'true',
 }

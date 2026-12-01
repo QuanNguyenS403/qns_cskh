@@ -208,7 +208,7 @@ export class MayOrchestrator {
 
     // Tin nhắn chỉ có ảnh đính kèm (Master Plan §2 P0 Row 46, §6 Row 134)
     if (rawText === '[KHÁCH GỬI ẢNH ĐÍNH KÈM]' || (hasImageAttachment && !rawText)) {
-      customerMessage = 'Dạ QuanNguyenS đã nhận được hình ảnh bạn gửi ạ. Để mình đối chiếu chính xác nhất, bạn đang muốn tìm mẫu pijama trong ảnh (Sọc Hồng Daybreak, Caro Navy Stillwater hay Sọc Nâu Hearth) hay bạn đang gửi ảnh kiểm tra đơn hàng/sản phẩm ạ?'
+      customerMessage = 'Dạ QuanNguyenS đã nhận được hình ảnh bạn gửi ạ. Để mình đối chiếu chính xác nhất, bạn đang muốn tìm mẫu pijama trong ảnh (FELIZ SET màu Đỏ, GALAXIA SET Caro Navy hay BLANCA SET màu Trắng) hay bạn đang gửi ảnh kiểm tra đơn hàng/sản phẩm ạ?'
       intentCodes.push('image_attachment_inquiry')
       nextStep = 'ASK_PRODUCT_ID'
       return this._finalizeOutput({
@@ -442,6 +442,12 @@ export class MayOrchestrator {
     }
 
     // ── 3. NHẬN DIỆN SẢN PHẨM & TÍNH BÁO GIÁ QUOTE CHUẨN XÁC ──────
+    // Khách muốn xem toàn bộ danh mục ("mẫu nào đẹp", "còn mẫu nào nữa không"...): không ép theo mẫu cũ trong lịch sử
+    const isCatalogBrowseIntent =
+      /mẫu nào|mau nao|mẫu khác|mau khac|xem mẫu|xem mau|có những mẫu|co nhung mau|cho mình xem|cho minh xem|mẫu đẹp|mau dep|bộ sưu tập|bo suu tap|các mẫu|cac mau|còn mẫu|con mau/i.test(
+        combinedSearchText
+      )
+
     let matchedProduct = null
     if (/feliz|màu đỏ|sắc đỏ|set đỏ|classic/i.test(combinedSearchText)) {
       matchedProduct = getProductBySkuOrSlug('FELIZ-SET')
@@ -449,7 +455,7 @@ export class MayOrchestrator {
       matchedProduct = getProductBySkuOrSlug('GALAXIA-SET')
     } else if (/blanca|màu trắng|sắc trắng|set trắng|evening/i.test(combinedSearchText)) {
       matchedProduct = getProductBySkuOrSlug('BLANCA-SET')
-    } else if (effectiveState.activeProductId) {
+    } else if (effectiveState.activeProductId && !isCatalogBrowseIntent) {
       matchedProduct = getProductBySkuOrSlug(effectiveState.activeProductId)
     }
     this._currentContext.matchedProduct = matchedProduct
@@ -484,6 +490,67 @@ export class MayOrchestrator {
         nextStep,
         emotionSignal,
       })
+    }
+
+    // Tư vấn size theo số đo khách đã cung cấp (chiều cao / cân nặng) -> đối chiếu bảng size thật của shop
+    const heightMatch = rawText.match(/\b1\s*m\s*(\d{2})\b|\b(1[4-9]\d)\s*cm\b/i)
+    const weightMatch = rawText.match(/(\d{2,3})\s*(?:kg|ký|kí)\b/i)
+    const heightCmFromText = heightMatch ? (heightMatch[1] ? 100 + parseInt(heightMatch[1], 10) : parseInt(heightMatch[2], 10)) : null
+    const weightKgFromText = weightMatch ? parseInt(weightMatch[1], 10) : null
+    let sizeReply = null
+    let sizeConsultData = null
+    if (weightKgFromText && weightKgFromText >= 30 && weightKgFromText <= 130) {
+      const sizeProduct = matchedProduct || getProductBySkuOrSlug('GALAXIA-SET')
+      const consult = ProductSizeAgent.consultSizeAndMaterial({
+        sku: sizeProduct.sku,
+        weightKg: weightKgFromText,
+        heightCm: heightCmFromText,
+      })
+      const bodyText = heightCmFromText ? `cao ${heightCmFromText}cm, nặng ${weightKgFromText}kg` : `nặng ${weightKgFromText}kg`
+      const recs = consult.recommendedSizes || []
+      const garmentLine = (r) =>
+        `áo dài ${r.garmentSpec?.shirtLength || '-'}, quần dài ${r.garmentSpec?.pantsLength || '-'}`
+
+      if (recs.length === 1) {
+        const r = recs[0]
+        customerMessage = `Dạ với bạn ${bodyText}, size ${r.size} của ${sizeProduct.name} sẽ vừa nhất ạ (size ${r.size} dành cho khoảng ${r.bodySpec.weight}, cao ${r.bodySpec.height}; ${garmentLine(r)}). Bạn thích mặc vừa người hay rộng thoải mái để mình tư vấn kỹ hơn nhé?`
+      } else if (recs.length >= 2) {
+        const [a, b] = recs
+        customerMessage = `Dạ với bạn ${bodyText}, bạn đang nằm giữa size ${a.size} và size ${b.size} của ${sizeProduct.name} ạ. Size ${a.size}: ${garmentLine(a)}; size ${b.size}: ${garmentLine(b)}. Bạn thích mặc vừa người thì chọn size ${a.size}, thích rộng thoải mái thì chọn size ${b.size} nhé.`
+      } else {
+        customerMessage = `Dạ số đo ${bodyText} hơi ngoài khoảng chuẩn của size S (khoảng ${sizeProduct.sizeChart.bodyMeasurements.S.weight}) và size M (khoảng ${sizeProduct.sizeChart.bodyMeasurements.M.weight}) ạ. Bạn cho mình xin thêm số vòng ngực hoặc chiều dài chiếc quần bạn đang mặc vừa để mình đối chiếu chính xác bằng cm nhé.`
+      }
+
+      sizeReply = customerMessage
+      customerMessage = ''
+      sizeConsultData = {
+        product: sizeProduct.name,
+        height_cm: heightCmFromText,
+        weight_kg: weightKgFromText,
+        recommended_sizes: recs.map((r) => ({
+          size: r.size,
+          body_spec: r.bodySpec,
+          garment_spec: r.garmentSpec,
+          is_borderline: r.isBorderline,
+        })),
+        suggested_reply: sizeReply,
+      }
+      if (consult.evidence_ref) evidenceRefs.push(consult.evidence_ref)
+
+      // Môi trường test: trả ngay đáp án tất định (khi không hỏi kèm giá/hạn giao). Production: để Gemini trả lời tự nhiên
+      // cùng dữ liệu size_recommendation; nếu Gemini lỗi thì dùng đáp án tất định ở bước fallback.
+      if (isTestRuntime && !/giá|gia|nhiêu|bao tiền|thứ|kịp/i.test(combinedSearchText)) {
+        intentCodes.push('ask_size')
+        nextStep = 'ASK_FIT_PREFERENCE'
+        return this._finalizeOutput({
+          customerMessage: sizeReply,
+          intentCodes,
+          nextStep,
+          actionProposals,
+          evidenceRefs,
+          emotionSignal,
+        })
+      }
     }
 
     // X04: Đang tư vấn size -> hỏi thời gian giao hàng
@@ -594,7 +661,7 @@ export class MayOrchestrator {
     }
 
     // ── 4. TRUY XUẤT TRI THỨC KNOWLEDGE BASE RAG ───────────────────
-    const kbResults = KnowledgeBase.search({ query: decodedText || rawText, limit: 3 })
+    const kbResults = KnowledgeBase.search({ query: decodedText || rawText, limit: 5 })
     kbResults.forEach((k) => evidenceRefs.push(k.evidence_ref))
 
     // ── 5. GOOGLE GEMINI AI (Đã lọc PII trước khi gửi sang LLM - Master Plan §2 P1 Row 56) ──
@@ -616,6 +683,8 @@ export class MayOrchestrator {
             intents: intentCodes,
             active_product_id: matchedProduct?.sku || effectiveState.activeProductId || null,
             matched_product_name: matchedProduct?.name || null,
+            browse_all_products: isCatalogBrowseIntent && !matchedProduct,
+            size_recommendation: sizeConsultData,
             quote: activeQuote || null,
             knowledge_facts: knowledgeFacts,
             decoded_customer_message: decodedText !== rawText ? scrubPiiForExternalLlm(decodedText) : null,
@@ -661,13 +730,26 @@ export class MayOrchestrator {
 
     // ── 6. CÁC PHẢN HỒI CỤC BỘ CÓ CĂN CỨ (GROUNDED LOCAL RESPONSES) ──
 
+    // 6.0. Tư vấn size tất định từ bảng size thật (khi Gemini không khả dụng hoặc lỗi)
+    if (sizeReply) {
+      intentCodes.push('ask_size')
+      return this._finalizeOutput({
+        customerMessage: sizeReply,
+        intentCodes,
+        nextStep: 'ASK_FIT_PREFERENCE',
+        actionProposals,
+        evidenceRefs,
+        emotionSignal,
+      })
+    }
+
     // 6.1. Khách chào hỏi / gọi shop
     const cleanGreeting = rawText.replace(/[?.,!…~]/g, '').trim()
-    const isGreeting = /^(lô|lo|alo|chào|chào shop|chao shop|hi|hello|hey|shop ơi|shop oi|ad ơi|ad oi|sốp|sop|ra đây|ra day|có ai không|co ai khong|ai đó|ai do|có đó không|co do khong)$/i.test(cleanGreeting) ||
+    const isGreeting = /^(lô|lo|alo|chào|chào shop|chao shop|hi|hello|hey|shop ơi|shop oi|ad ơi|ad oi|sốp|sop|ra đây|ra day|có ai không|co ai khong|ai đó|ai do|có đó không|co do khong|bạn ơi|ban oi|em ơi|em oi|chị ơi|chi oi|anh ơi|anh oi)$/i.test(cleanGreeting) ||
       /^(lô|lo|alo|hi|hello)\s+(shop|ad|bạn|sốp)/i.test(cleanGreeting)
     if (isGreeting) {
       const greetingTarget = effectiveState.customerName ? ` bạn ${effectiveState.customerName}` : ' bạn'
-      customerMessage = `Dạ QuanNguyenS xin chào${greetingTarget}! Mình là trợ lý AI QNS của QuanNguyenS. Mình luôn có mặt 24/7 để hỗ trợ bạn xem mẫu pijama, tư vấn size theo chiều cao cân nặng, báo giá ưu đãi và hỗ trợ đơn hàng ạ. Bạn đang cần shop hỗ trợ thông tin gì ạ?`
+      customerMessage = `Dạ QuanNguyenS xin chào${greetingTarget} ạ! Bạn muốn xem mẫu pijama, chọn size theo chiều cao cân nặng hay kiểm tra đơn hàng, cứ nhắn mình nhé.`
       intentCodes.push('greeting')
       nextStep = 'INFORM'
       return this._finalizeOutput({
@@ -680,11 +762,11 @@ export class MayOrchestrator {
     }
 
     // 6.2. Hỏi mua hàng chung / xem mẫu / tư vấn bộ sưu tập
-    const isBrowsingGeneral = /^(mua quần áo|mua đồ|mua do|mua quan ao|mua pijama|mua đồ ngủ|xem mẫu|xem mau|tư vấn mẫu|tu van mau|có mẫu nào|co mau nao|shop bán gì|shop ban gi|có những mẫu nào|các mẫu pijama|mẫu mới|bộ sưu tập)$/i.test(cleanGreeting) ||
+    const isBrowsingGeneral = isCatalogBrowseIntent ||
+      /^(mua quần áo|mua đồ|mua do|mua quan ao|mua pijama|mua đồ ngủ|xem mẫu|xem mau|tư vấn mẫu|tu van mau|có mẫu nào|co mau nao|shop bán gì|shop ban gi|có những mẫu nào|các mẫu pijama|mẫu mới|bộ sưu tập)$/i.test(cleanGreeting) ||
       /mua quần áo|mua pijama|mua đồ ngủ|xem các mẫu/i.test(rawText)
     if (isBrowsingGeneral) {
-      const greetingTarget = effectiveState.customerName ? ` bạn ${effectiveState.customerName}` : ' bạn'
-      customerMessage = `Dạ QuanNguyenS xin chào${greetingTarget} ạ!\n\nShop hiện có sẵn các set pyjama thiết kế phom suông phong cách Châu Âu thanh lịch, mặc nhà thoải mái và chỉn chu:\n\n1. FELIZ SET – Pijama Phong Cách Châu Âu, Sắc Đỏ Quyến Rũ (Mới ra mắt): 698.000đ\n2. GALAXIA SET – Pijama Thiết Kế Cổ V, Caro Navy Tĩnh Tại (Bán chạy nhất): 498.000đ\n3. BLANCA SET – Pijama Thiết Kế Quý Phái, Sắc Trắng Tinh Khôi (Phiên bản giới hạn, Pre-order 7–10 ngày): 989.000đ\n\nKhông biết bạn đang muốn tìm mẫu mặc nhà thoải mái thường ngày hay mặc phòng điều hòa ạ? Bạn có thể chia sẻ cho shop xin chiều cao và cân nặng để em tư vấn size vừa vặn nhất cho mình nhé!`
+      customerMessage = `Dạ shop hiện có 3 set pijama ạ:\n\n1. FELIZ SET - màu Đỏ, cổ bẻ viền tương phản, mẫu mới ra mắt: 698.000đ\n2. GALAXIA SET - Caro Navy cổ V, bán chạy nhất: 498.000đ\n3. BLANCA SET - màu Trắng, phiên bản giới hạn, đặt trước 7-10 ngày: 989.000đ\n\nBạn xem ảnh từng mẫu tại https://quannguyens.com nhé. Bạn thích tông màu nào để mình tư vấn size vừa vặn nhất ạ?`
       intentCodes.push('browse_catalog', 'ask_size_preference')
       nextStep = 'ASK_FIT_PREFERENCE'
       return this._finalizeOutput({

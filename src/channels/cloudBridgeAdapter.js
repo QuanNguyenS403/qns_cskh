@@ -3,7 +3,30 @@ import { config } from '../config/env.js'
 import { killSwitch } from '../config/killSwitch.js'
 import { alertNotifier } from '../security/alertNotifier.js'
 import { MayOrchestrator } from '../agent/mayOrchestrator.js'
+import { QueueWorker } from '../queue/worker.js'
 import { getDb } from '../db/connection.js'
+
+/**
+ * Bộ nhớ đệm chống lặp ngắn hạn: cùng 1 khách + cùng 1 nội dung trong 12 giây (Botcake retry / bấm nhanh)
+ * chỉ được trả lời đúng 1 lần.
+ */
+const BRIDGE_DEDUP_TTL_MS = 12000
+const RECENT_BRIDGE_REQUESTS = new Map()
+
+export function clearBridgeDedupCache() {
+  RECENT_BRIDGE_REQUESTS.clear()
+}
+
+function isDuplicateBridgeRequest(channel, senderId, text) {
+  const now = Date.now()
+  for (const [k, ts] of RECENT_BRIDGE_REQUESTS) {
+    if (now - ts > BRIDGE_DEDUP_TTL_MS) RECENT_BRIDGE_REQUESTS.delete(k)
+  }
+  const key = `${channel}:${senderId}:${String(text).trim().toLowerCase().replace(/\s+/g, ' ')}`
+  if (RECENT_BRIDGE_REQUESTS.has(key)) return true
+  RECENT_BRIDGE_REQUESTS.set(key, now)
+  return false
+}
 
 /**
  * CLOUD BRIDGE ADAPTER (Botcake / AhaChat / Fchat / ManyChat -> Render Cloud 24/7)
@@ -239,12 +262,22 @@ export function createCloudBridgeHandler(defaultFormat = 'universal') {
 
     if (!input.text) {
       const welcome = input.customerName
-        ? `Dạ QuanNguyenS xin chào ${input.customerName} ạ! Mình là trợ lý AI của shop. Bạn đang cần xem mẫu pijama, chọn size theo số đo hay kiểm tra đơn hàng cứ nhắn QuanNguyenS ngay nhé!`
-        : `Dạ QuanNguyenS xin chào bạn ạ! Mình là trợ lý AI của shop. Bạn đang cần xem mẫu pijama, chọn size theo số đo hay kiểm tra đơn hàng cứ nhắn QuanNguyenS ngay nhé!`
+        ? `Dạ QuanNguyenS xin chào ${input.customerName} ạ! Bạn muốn xem mẫu pijama, chọn size hay kiểm tra đơn hàng, cứ nhắn mình nhé.`
+        : `Dạ QuanNguyenS xin chào bạn ạ! Bạn muốn xem mẫu pijama, chọn size hay kiểm tra đơn hàng, cứ nhắn mình nhé.`
 
       return res.status(200).json(
         formatCloudBridgeResponse({
           replyText: welcome,
+          format: input.format,
+        })
+      )
+    }
+
+    // Chống trả lời trùng khi Botcake retry hoặc khách gửi lặp cùng nội dung trong vài giây
+    if (isDuplicateBridgeRequest(input.channel, input.senderId, input.text)) {
+      return res.status(200).json(
+        formatCloudBridgeResponse({
+          replyText: null,
           format: input.format,
         })
       )
@@ -258,13 +291,17 @@ export function createCloudBridgeHandler(defaultFormat = 'universal') {
         conversationState.customerName = input.customerName
       }
 
-      const agentResponse = await orchestrator.processMessage({
-        text: input.text,
-        channel: input.channel,
-        senderId: input.senderId,
-        conversationState,
-        isCopilot: false,
-      })
+      const agentResponse = await QueueWorker.withConversationLock(
+        `bridge:${input.channel}:${input.senderId}`,
+        () =>
+          orchestrator.processMessage({
+            text: input.text,
+            channel: input.channel,
+            senderId: input.senderId,
+            conversationState,
+            isCopilot: false,
+          })
+      )
 
       if (agentResponse?.handoff?.required && agentResponse.handoff.reason_code !== 'HUMAN_ACTIVE') {
         alertNotifier

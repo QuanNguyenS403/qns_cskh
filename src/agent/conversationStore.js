@@ -173,13 +173,16 @@ export class ConversationStore {
 
     for (const msg of recent) {
       const t = String(msg.text || '').toLowerCase()
-      if (/feliz|màu đỏ|sắc đỏ|set đỏ|classic/i.test(t)) {
-        activeProductId = 'FELIZ-SET'
-      } else if (/galaxia|caro navy|cafe|navy/i.test(t)) {
-        activeProductId = 'GALAXIA-SET'
-      } else if (/blanca|màu trắng|sắc trắng|set trắng|evening/i.test(t)) {
-        activeProductId = 'BLANCA-SET'
-      }
+      const found = new Set()
+      if (/feliz|màu đỏ|sắc đỏ|set đỏ|classic/i.test(t)) found.add('FELIZ-SET')
+      if (/galaxia|caro navy|cafe|navy/i.test(t)) found.add('GALAXIA-SET')
+      if (/blanca|màu trắng|sắc trắng|set trắng|evening/i.test(t)) found.add('BLANCA-SET')
+
+      if (found.size === 0) continue
+      // Tin của Bot liệt kê nhiều mẫu (giới thiệu danh mục) không được coi là khách đã chốt 1 mẫu cụ thể
+      if (msg.senderType !== 'CUSTOMER' && found.size > 1) continue
+      // Khách nhắc nhiều mẫu cùng lúc: lấy mẫu theo thứ tự ưu tiên cũ
+      activeProductId = [...found][0]
     }
 
     return {

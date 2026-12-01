@@ -64,6 +64,48 @@ export class OutboxService {
     `).all(now, now, limit)
   }
 
+  /**
+   * Chiếm quyền gửi nguyên tử cho 1 dòng outbox cụ thể (chống gửi trùng giữa luồng gửi trực tiếp và worker nền)
+   * @returns {boolean} true nếu chiếm được (dòng đang PENDING), false nếu đã bị luồng khác chiếm
+   */
+  claimMessageById(id) {
+    const now = new Date().toISOString()
+    const info = this.db.prepare(`
+      UPDATE outbox
+      SET status = 'DISPATCHING', updated_at = ?
+      WHERE id = ? AND status = 'PENDING'
+    `).run(now, id)
+    return Number(info.changes) > 0
+  }
+
+  /**
+   * Chiếm nguyên tử tối đa `limit` tin PENDING sẵn sàng gửi, đổi sang DISPATCHING trước khi trả về.
+   * Tin DISPATCHING bị treo quá 2 phút được trả về PENDING (phòng tiến trình chết giữa chừng).
+   */
+  claimPendingMessages(limit = 10) {
+    const nowIso = new Date().toISOString()
+    const staleCutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString()
+    this.db.prepare(`
+      UPDATE outbox SET status = 'PENDING', updated_at = ?
+      WHERE status = 'DISPATCHING' AND updated_at < ?
+    `).run(nowIso, staleCutoff)
+
+    const candidates = this.db.prepare(`
+      SELECT * FROM outbox
+      WHERE status = 'PENDING' AND eligible_after <= ? AND expires_at > ?
+      ORDER BY eligible_after ASC
+      LIMIT ?
+    `).all(nowIso, nowIso, limit)
+
+    const claimed = []
+    for (const row of candidates) {
+      if (this.claimMessageById(row.id)) {
+        claimed.push(row)
+      }
+    }
+    return claimed
+  }
+
   markSent(id, providerMessageId = null) {
     const now = new Date().toISOString()
     return this.db.prepare(`

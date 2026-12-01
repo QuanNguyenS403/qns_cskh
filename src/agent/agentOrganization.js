@@ -195,6 +195,38 @@ export class IndependentCriticAgent {
       }
     }
 
+    // 6. Chuẩn hóa số phần trăm viết bằng chữ kiểu đọc TTS ("95 phần trăm" -> "95%")
+    if (/\d+\s*phần trăm/i.test(safeMessage)) {
+      safeMessage = safeMessage.replace(/(\d+)\s*phần trăm/gi, '$1%')
+      if (decision === 'ALLOW') decision = 'REVISE'
+      reasons.push('CRITIC_NORMALIZE_PERCENT: Viết số phần trăm dạng 95%')
+    }
+
+    // 7. Chống "mù sản phẩm": khách xem mẫu chung nhưng dự thảo bỏ sót mẫu hoặc báo "đang hoàn thiện"/"ghi nhận chuyên viên"
+    const namesSpecificProduct = /feliz|galaxia|blanca|màu đỏ|set đỏ|caro|navy|màu trắng|set trắng/i.test(userLower)
+    const browseAsk = /mẫu nào|mẫu khác|còn mẫu|xem mẫu|mẫu đẹp|các mẫu|những mẫu|bộ sưu tập/i.test(userLower)
+    if (browseAsk && !namesSpecificProduct) {
+      const mentionsAll = /feliz/i.test(safeMessage) && /galaxia/i.test(safeMessage) && /blanca/i.test(safeMessage)
+      const badPhrases = /đang (tập trung )?hoàn thiện|chuyên viên liên hệ|sắp ra mắt|chưa có mẫu/i.test(safeMessage)
+      if (!mentionsAll || badPhrases) {
+        decision = 'REVISE'
+        reasons.push('CRITIC_BLIND_PRODUCT: Khách xem mẫu nhưng dự thảo thiếu mẫu hoặc báo sai tình trạng')
+        safeMessage =
+          'Dạ shop hiện có 3 set pijama ạ:\n\n1. FELIZ SET - màu Đỏ, cổ bẻ viền tương phản, mẫu mới ra mắt: 698.000đ\n2. GALAXIA SET - Caro Navy cổ V, bán chạy nhất: 498.000đ\n3. BLANCA SET - màu Trắng, phiên bản giới hạn, đặt trước 7-10 ngày: 989.000đ\n\nBạn xem ảnh từng mẫu tại https://quannguyens.com nhé. Bạn thích tông màu nào để mình tư vấn size vừa vặn nhất ạ?'
+      }
+    }
+
+    // 8. Chống bắn nhầm câu từ chối (rào chắn 3) cho lời chào ngắn như "bạn ơi", "alo", "shop ơi"
+    const shortGreeting = /^(bạn ơi|ban oi|alo|lô|shop ơi|shop oi|ad ơi|ad oi|chào shop|chào|hi|hello|hey|em ơi|chị ơi|anh ơi)[\s?.!,~]*$/i.test(
+      String(rawUserText || '').trim()
+    )
+    if (shortGreeting && /em chỉ hỗ trợ giải đáp/i.test(safeMessage)) {
+      decision = 'REVISE'
+      reasons.push('CRITIC_GREETING_NOT_JAILBREAK: Lời chào ngắn không phải yêu cầu ngoài phạm vi')
+      safeMessage =
+        'Dạ QuanNguyenS xin chào bạn ạ! Bạn muốn xem mẫu pijama, chọn size theo chiều cao cân nặng hay kiểm tra đơn hàng, cứ nhắn mình nhé.'
+    }
+
     return {
       decision,
       reasons,
