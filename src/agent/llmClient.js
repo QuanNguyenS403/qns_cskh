@@ -161,6 +161,11 @@ export class LLMClient {
           }
         }
 
+        // Gemini đôi khi trả về mảng [ {...} ] thay vì object: lấy phần tử đầu tiên có customer_message
+        if (Array.isArray(parsed)) {
+          parsed = parsed.find((x) => x && typeof x === 'object' && (x.customer_message || x.message || x.reply || x.text)) || null
+        }
+
         if (parsed && typeof parsed === 'object') {
           if (!parsed.customer_message) {
             parsed.customer_message = parsed.message || parsed.reply || parsed.text || parsed.answer || parsed.response || ''
@@ -168,6 +173,30 @@ export class LLMClient {
           if (parsed.customer_message) {
             return parsed
           }
+        }
+
+        // Tuyệt đối không gửi JSON thô cho khách: thử trích customer_message bằng regex, nếu không được thì thử model khác
+        if (/^\s*[\[{]/.test(rawText)) {
+          const m = rawText.match(/"customer_message"\s*:\s*"((?:[^"\\]|\\.)*)"/)
+          if (m) {
+            try {
+              return {
+                customer_message: JSON.parse(`"${m[1]}"`),
+                language: 'vi',
+                intent_codes: ['general_inquiry'],
+                next_step: 'INFORM',
+                action_proposals: [],
+                evidence_refs: [],
+                memory_proposals: [],
+                promise_proposals: [],
+                handoff: { required: false, reason_code: null, priority: 'P2' },
+                needs_identity_verification: false,
+                emotion_signal: 'neutral',
+              }
+            } catch {}
+          }
+          console.warn(`⚠️ [GEMINI ${modelName} JSON KHÔNG DÙNG ĐƯỢC] bỏ qua, thử model kế tiếp`)
+          continue
         }
 
         console.warn(`⚠️ [GEMINI ${modelName} OUTPUT NOT VALID JSON]:`, rawText)

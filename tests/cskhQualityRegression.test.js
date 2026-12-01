@@ -172,6 +172,21 @@ describe('CSKH Quality Regression (lỗi từ ảnh chụp khách hàng 30/11/20
     })
   })
 
+  describe('6. LLM không bao giờ để lộ JSON thô cho khách', () => {
+    it('Gemini trả về mảng JSON -> lấy customer_message, không gửi nguyên mảng', async () => {
+      const { LLMClient } = await import('../src/agent/llmClient.js')
+      const client = new LLMClient()
+      client.apiKey = 'test-key'
+      const arrayReply = JSON.stringify([{ customer_message: 'Dạ bạn mặc size M là vừa ạ.', language: 'vi' }])
+      const fetchImpl = async () => ({
+        ok: true,
+        json: async () => ({ candidates: [{ content: { parts: [{ text: arrayReply }] } }] }),
+      })
+      const out = await client.generateResponse({ systemPrompt: 'x', userMessage: 'y', fetchImpl })
+      assert.equal(out.customer_message, 'Dạ bạn mặc size M là vừa ạ.')
+    })
+  })
+
   describe('5. Critic Agent', () => {
     it('Chuẩn hóa "95 phần trăm" -> "95%"', () => {
       const r = IndependentCriticAgent.review(db, {
